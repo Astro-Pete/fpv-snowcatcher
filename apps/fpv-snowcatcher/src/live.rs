@@ -55,6 +55,8 @@ pub struct Options {
     pub gain_db: u32,
     pub fullscreen: bool,
     pub vsync: bool,
+    /// Quit after this many seconds of streaming, logging the banks lost (a timed test of the window).
+    pub seconds: Option<u64>,
 }
 
 struct App {
@@ -77,6 +79,10 @@ struct App {
     overlay: bool,
     fullscreen: bool,
     log_t: Instant,
+    /// (`Options::seconds`) when streaming began and the lost-bank count then.
+    timed: Option<u64>,
+    vsync: bool,
+    timed_from: Option<(Instant, u64, u64)>,
     /// The scan panel is open.
     scan_open: bool,
     /// The last scan result seen (its seq).
@@ -198,6 +204,9 @@ pub fn run(o: Options) -> Result<()> {
                 overlay: true,
                 fullscreen,
                 log_t: Instant::now(),
+                timed: o.seconds,
+                vsync: o.vsync,
+                timed_from: None,
                 scan_open: false,
                 scan_seen: 0,
                 free: None,
@@ -721,6 +730,28 @@ impl eframe::App for App {
         let full = ui.max_rect();
         let ctx = ui.ctx().clone();
         let st = self.live.status();
+        if let Some(secs) = self.timed {
+            if self.timed_from.is_none() && st.state == RadioState::Streaming {
+                self.timed_from = Some((Instant::now(), st.filled, st.banks));
+            }
+            if let Some((t0, f0, b0)) = self.timed_from
+                && t0.elapsed() >= Duration::from_secs(secs)
+            {
+                let s = t0.elapsed().as_secs_f64();
+                log::info!(
+                    "window test: {s:.1} s ({}, vsync {}): {} banks, {} lost ({:.1} a second), {} restarts, DSP load {:.0}%",
+                    std::env::var("WGPU_BACKEND").unwrap_or_default(),
+                    self.vsync,
+                    st.banks - b0,
+                    st.filled - f0,
+                    (st.filled - f0) as f64 / s,
+                    st.restarts,
+                    st.dsp_load * 100.0
+                );
+                self.timed = None;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
         let stale = self.shown_at.is_none_or(|t| t.elapsed() > STALE);
         let live = st.state == RadioState::Streaming && !stale;
         let scanning = matches!(st.state, RadioState::Scanning(_));

@@ -25,10 +25,12 @@ const QUEUE_BANKS: usize = 256;
 /// default and is plenty on a Mac. Windows can leave the thread that hands the reads back for up to a scheduler
 /// tick (15.6 ms) at a time; with less queued than that, the reads run dry and the chip's ring overruns ("started
 /// ... after due", "stray"). 1024 is ~51 ms of slack (upstream allows up to 4096); it costs 16 MiB, no latency.
-/// Banks a run may lose within 64 (~26 ms) and go on. Windows' USB stack pauses for 1-3 ms now and then (deferred
-/// procedure calls on a core waking from sleep), each costing 3-7 banks; upstream's 4 then ends the run, and the
-/// restart costs far more picture than the banks. 32 rides out pauses up to ~13 ms; a lost link still times out.
-const MAX_DROP_BURST: u32 = if cfg!(windows) { 32 } else { 4 };
+/// Banks a run may lose within the last 64 (~13 ms) and go on. Windows' USB stack pauses now and then, each pause
+/// costing a few banks, sometimes a few dozen; upstream's 4 then ends the run, and the restart (and the decoder
+/// finding its way back) costs far more picture than the banks: lost banks are stood in for (MAX_FILL_BANKS) and
+/// the stream catches up by itself. 56 ends a run only when nearly all of the last 64 were lost; a lost link
+/// still times out.
+const MAX_DROP_BURST: u32 = if cfg!(windows) { 56 } else { 4 };
 const TRANSFER_DEPTH: usize = if cfg!(windows) { 1024 } else { 256 };
 /// Stream failures allowed within FAIL_WINDOW before streaming stops and waits for the user.
 const FAIL_LIMIT: usize = 8;

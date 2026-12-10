@@ -98,6 +98,9 @@ enum Command {
         /// Don't wait for the display's refresh (lowest delay; the picture may tear).
         #[arg(long)]
         no_vsync: bool,
+        /// Quit after this many seconds of streaming and log the data blocks lost (a test of the window).
+        #[arg(long)]
+        seconds: Option<u64>,
     },
 }
 
@@ -121,6 +124,7 @@ fn run() -> Result<()> {
         gain_db: 30,
         fullscreen: false,
         no_vsync: false,
+        seconds: None,
     });
     match command {
         Command::Probe => probe(),
@@ -172,6 +176,7 @@ fn run() -> Result<()> {
             gain_db,
             fullscreen,
             no_vsync,
+            seconds,
         } => {
             let c = match channel {
                 Some(ch) => Some(
@@ -184,6 +189,7 @@ fn run() -> Result<()> {
                 gain_db,
                 fullscreen,
                 vsync: !no_vsync,
+                seconds,
             })
         }
         Command::TuneTest { from, to, rounds } => tune_test(&from, &to, rounds),
