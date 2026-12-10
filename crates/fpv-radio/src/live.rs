@@ -491,7 +491,7 @@ mod tests {
 
     #[test]
     fn centres() {
-        // R8 5917 -> 5910 (as fpv-rx record and the capture script tune it)
+        // R8 5917 -> 5910 (as fpv-snowcatcher record and the capture script tune it)
         assert_eq!(centre_for(5917), 5910);
         assert_eq!(centre_for(5658), 5650);
     }

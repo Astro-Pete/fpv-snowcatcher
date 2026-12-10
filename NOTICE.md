@@ -1,6 +1,6 @@
 # Notice
 
-Rust Analog FPV Decoder is a Rust port of the following GPL-2.0 projects. The combined work is licensed
+FPV_Snowcatcher is a Rust port of the following GPL-2.0 projects. The combined work is licensed
 **GPL-2.0-only** (see `LICENSE`), matching wifi-sdr and devourer.
 
 | Project | Authors / home | Ported from commit | What came from it |

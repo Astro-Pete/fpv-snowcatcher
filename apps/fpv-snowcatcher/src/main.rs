@@ -1,4 +1,4 @@
-//! fpv-rx: desktop analog FPV receiver and DVR.
+//! fpv-snowcatcher: desktop analog FPV receiver and DVR.
 //!
 //! `live` shows the picture full screen; `record` saves raw IQ; `probe`, `channels`, `bringup` help with setup.
 

@@ -1,4 +1,4 @@
-//! `fpv-rx live`: the live view. Full screen on any display, a hideable overlay, keyboard control.
+//! `fpv-snowcatcher live`: the live view. Full screen on any display, a hideable overlay, keyboard control.
 //!
 //! Keys: F or F11 full screen, Esc leave full screen, H overlay, Up / Down channel, Left / Right band, Q quit.
 //!
@@ -62,7 +62,7 @@ struct App {
 
 pub fn run(o: Options) -> Result<()> {
     let viewport = egui::ViewportBuilder::default()
-        .with_title("fpv-rx")
+        .with_title("FPV_Snowcatcher")
         .with_inner_size([960.0, 720.0])
         .with_fullscreen(o.fullscreen);
     let mut wgpu = eframe::egui_wgpu::WgpuConfiguration::default();
@@ -82,7 +82,7 @@ pub fn run(o: Options) -> Result<()> {
     };
     let (channel, gain_db, fullscreen) = (o.channel, o.gain_db, o.fullscreen);
     eframe::run_native(
-        "fpv-rx",
+        "fpv-snowcatcher",
         native,
         Box::new(move |cc| {
             let latest = Arc::new(Mutex::new(Latest::default()));

@@ -6,7 +6,7 @@ members = [
     "crates/fpv-dsp",
     "crates/fpv-radio",
     "crates/fpv-dvr",
-    "apps/fpv-rx",
+    "apps/fpv-snowcatcher",
     "tools/replay",
     "tools/sim",
 ]

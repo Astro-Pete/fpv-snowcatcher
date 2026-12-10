@@ -9,7 +9,7 @@
 #     centre   the chip tuned to the grid point nearest the transmitter. DOES NOT DECODE: the chip's DC filter eats FM video near its centre (tested 2026-12-10)
 #     beside   (default) the chip tuned ~6 MHz below, so its DC spike sits clear of the video (fpvDROID kOffsetAim40)
 #
-# The adapter must be on USB 3 (cargo run -p fpv-rx -- probe). If it shows USB 2, open the web app once
+# The adapter must be on USB 3 (cargo run -p fpv-snowcatcher -- probe). If it shows USB 2, open the web app once
 # (https://gilankpam.github.io/kepyur/) or replug it into a USB 3 port.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -26,8 +26,8 @@ centre=$(( 5000 + 5 * grid ))
 echo "transmitter $MHZ MHz, chip centre $centre MHz (offset $(( MHZ - centre )) MHz), $SECS s -> $PREFIX.cs16"
 
 # The adapter's own USB id (wsdr_probe matches vid:pid literally): from our Rust probe, e.g. "2357:0138  ..."
-ids=$(cd "$ROOT" && cargo run -q -p fpv-rx -- probe | awk '/^[0-9a-f]{4}:[0-9a-f]{4} /{print $1; exit}')
-[ -n "$ids" ] || { echo "no RTL8812BU adapter found (cargo run -p fpv-rx -- probe)"; exit 1; }
+ids=$(cd "$ROOT" && cargo run -q -p fpv-snowcatcher -- probe | awk '/^[0-9a-f]{4}:[0-9a-f]{4} /{print $1; exit}')
+[ -n "$ids" ] || { echo "no RTL8812BU adapter found (cargo run -p fpv-snowcatcher -- probe)"; exit 1; }
 echo "adapter $ids"
 
 # Fixed gain with OFDM carrier sense off, as the apps do (wifi-sdr RxSettings: agc=false, gain_db=30).

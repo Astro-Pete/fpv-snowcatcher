@@ -1,4 +1,4 @@
-//! `fpv-rx record`: raw IQ capture with the Rust driver and streamer, in the C++ wsdr_probe format
+//! `fpv-snowcatcher record`: raw IQ capture with the Rust driver and streamer, in the C++ wsdr_probe format
 //! (int16 I, Q interleaved, the 12-bit LA value << 4; a .json beside it).
 
 use std::fs::File;
@@ -128,7 +128,7 @@ pub fn run(mhz: u32, out: &Path, seconds: f64, gain_db: u32, centre: bool) -> Re
         "channel": primary,
         "centre_hz": f64::from(centre_mhz) * 1e6,
         "igi": igi,
-        "source": "fpv-rx record (Rust driver)",
+        "source": "fpv-snowcatcher record (Rust driver)",
         "result": {
             "banks": st.banks, "samples": samples, "wall_s": st.wall_s, "strays": st.strays, "stale": st.stale,
             "dropped": st.mid_drops + st.start_late_skips, "skipped": st.skipped, "mended": st.mended,

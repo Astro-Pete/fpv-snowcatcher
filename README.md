@@ -1,4 +1,4 @@
-# Rust Analog FPV Decoder
+# FPV_Snowcatcher
 
 Receive **analog 5.8 GHz FPV drone video** on a Mac or Windows PC with a cheap **RTL8812BU USB Wi-Fi adapter**
 used as a software-defined radio. The PAL/NTSC picture is decoded in software, shown full screen with low latency
@@ -26,8 +26,8 @@ cargo test
 ## What works now
 
 ```sh
-cargo run -p fpv-rx -- probe                  # find adapters and show whether each is on USB 3
-cargo run -p fpv-rx -- channels               # band/channel table
+cargo run -p fpv-snowcatcher -- probe                  # find adapters and show whether each is on USB 3
+cargo run -p fpv-snowcatcher -- channels               # band/channel table
 cargo run -p sim -- tone /tmp/tone            # write a test capture (tone.cs16 + tone.json)
 cargo run -p replay -- info /tmp/tone.cs16    # inspect any .cs16 capture, including ones from upstream tools
 ```
@@ -41,7 +41,7 @@ cargo run -p replay -- info /tmp/tone.cs16    # inspect any .cs16 capture, inclu
 | `crates/fpv-dsp` | Analog video decoder (port of fpvDROID `native/dsp`) |
 | `crates/fpv-radio` | Threads, scan, gain, fallback (port of fpvDROID `native/radio`) |
 | `crates/fpv-dvr` | Recording: IQ captures now, video in Phase 4 |
-| `apps/fpv-rx` | The desktop app |
+| `apps/fpv-snowcatcher` | The desktop app |
 | `tools/replay`, `tools/sim` | Offline decode and test-signal tools |
 | `firmware/` | On-chip programs (Phase 2) |
 | `upstream/` | Reference clones of the C++ projects (git-ignored) |

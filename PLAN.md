@@ -1,4 +1,4 @@
-# Rust Analog FPV Decoder: Project Plan
+# FPV_Snowcatcher (Rust analog FPV decoder): Project Plan
 
 A desktop app for macOS and Windows (Linux as a bonus). It receives **analog 5.8 GHz FPV video** with a cheap
 **RTL8812BU USB Wi-Fi adapter** used as a software-defined radio, decodes the PAL/NTSC picture in software,
@@ -38,7 +38,7 @@ Rough amount of C++ to port (analog path only; HDZero digital left out):
 ## 2. Target architecture (Cargo workspace)
 
 ```
-rust-analog-fpv/
+FPV_Snowcatcher/
 ├─ crates/
 │  ├─ rtl8822b/      chip bring-up: USB transport, power-on, firmware, MAC/PHY/RF init, tune, gain
 │  ├─ wsdr/          LA ring, on-chip streamer upload, C2H reassembly, Receiver (BankMeta, faults, restart)
@@ -46,7 +46,7 @@ rust-analog-fpv/
 │  ├─ fpv-radio/     orchestration: threads, scan/sweep, gain control, 40→20 MS/s fallback, frame gate
 │  └─ fpv-dvr/       video encoder + crash-safe muxer, raw IQ recorder (.cs16 + .json, kp_replay compatible)
 ├─ apps/
-│  └─ fpv-rx/        desktop app: winit + wgpu + egui, full screen, channel picker, spectrum, stats, record
+│  └─ fpv-snowcatcher/        desktop app: winit + wgpu + egui, full screen, channel picker, spectrum, stats, record
 ├─ tools/
 │  ├─ replay/        CLI: decode a .cs16 capture to PNG frames or MP4 (testing and regression)
 │  └─ sim/           CLI: synthetic PAL/NTSC FM signal generator (tests without hardware)
@@ -134,7 +134,7 @@ the decoder runs at **≥ 1.5× real time at 40 MS/s** on this Mac (criterion be
 > coex, RX enable) and `wsdr` runs the LA ring + on-chip streamer and reassembles the banks. Checked against the C++
 > driver by USB trace (`tools/usbtrace`, `scripts/trace-diff.py`): every register write matches in order except the
 > 22 TX-power writes we skip on purpose; two read-modify-write values differ only because the chip read back
-> different state (RF 0x00 gain bits, 0x1D upper nibble). `fpv-rx record MHZ OUT` streamed 1 s at 40 MS/s with 0
+> different state (RF 0x00 gain bits, 0x1D upper nibble). `fpv-snowcatcher record MHZ OUT` streamed 1 s at 40 MS/s with 0
 > strays, stale or dropped banks and the C++ timing (ship max 179 us). A 5 s capture of R8 recorded
 > this way (`captures/r8_rust`) decodes NTSC, 96.6% of lines locked, colour on, 295 frames, 0 losses, and the Rust
 > and C++ decoders agree on it (mean PSNR 95.6 dB, largest pixel difference 1). Not yet done: the USB 2 -> 3 switch (`usbmode`; the adapter already sits on USB 3 after a reset),
@@ -156,12 +156,12 @@ C++ `kp_replay`.
 **Done when:** 60 s continuous at 40 MS/s with zero faults on the Mac **and** on a Windows PC (WinUSB through Zadig);
 Rust captures decode correctly in both Rust and C++.
 
-### Phase 3: Live app MVP (`fpv-rx`), first flight
+### Phase 3: Live app MVP (`fpv-snowcatcher`), first flight
 
-> **Status (2026-12-10): first live picture.** `fpv-rx live R8` runs the radio thread (bring-up, stream, restart
+> **Status (2026-12-10): first live picture.** `fpv-snowcatcher live R8` runs the radio thread (bring-up, stream, restart
 > on faults, reopen after repeated ones) and the DSP thread (carrier search, repeated until a carrier is found;
 > demod + decode) in `fpv-radio::live`, and shows each field in an eframe (winit + wgpu + egui) window: 4:3 full
-> screen (F), overlay (H), channel / band on the arrow keys (quick retune: `Device::retune` = the channel registers plus wifi-sdr's RF18 re-latch, no new bring-up; `fpv-rx tune-test`: R1 -> R8 in 13 ms, streaming again in ~42 ms, locked picture in ~145 ms), NO SIGNAL /
+> screen (F), overlay (H), channel / band on the arrow keys (quick retune: `Device::retune` = the channel registers plus wifi-sdr's RF18 re-latch, no new bring-up; `fpv-snowcatcher tune-test`: R1 -> R8 in 13 ms, streaming again in ~42 ms, locked picture in ~145 ms), NO SIGNAL /
 > RESTARTING over a dimmed picture. First run on the quad: NTSC, lock 96 %, colour, 60 fps, 0 dropped banks;
 > 0.2 ms from a finished field to the GPU upload, 1 frame queued at the display. Rows now go to the GPU as they are decoded
 > (`Decoder::set_line_sink`; `replay decode --check-lines` proves the rows add up to each picture exactly, in every
