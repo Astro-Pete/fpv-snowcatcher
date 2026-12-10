@@ -1,0 +1,15 @@
+[package]
+name = "replay"
+description = "Decode a recorded IQ capture offline (testing and regression against the C++ kp_replay)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fpv-dsp.workspace = true
+fpv-dvr.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+log.workspace = true
+env_logger.workspace = true

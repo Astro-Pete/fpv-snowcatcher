@@ -1,0 +1,12 @@
+[package]
+name = "rtl8822b"
+description = "Userspace bring-up of the Realtek RTL8822B (RTL8812BU) for raw-IQ capture. Port of the 8822B subset of OpenIPC/devourer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nusb.workspace = true
+thiserror.workspace = true
+log.workspace = true

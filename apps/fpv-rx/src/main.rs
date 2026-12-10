@@ -1,0 +1,260 @@
+//! fpv-rx: desktop analog FPV receiver and DVR.
+//!
+//! `live` shows the picture full screen; `record` saves raw IQ; `probe`, `channels`, `bringup` help with setup.
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use fpv_dsp::channels::{Band, Channel};
+use rtl8822b::adapters::LinkSpeed;
+
+mod live;
+mod record;
+
+#[derive(Parser)]
+#[command(version, about = "Analog FPV receiver and DVR for RTL8812BU adapters")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// List connected RTL8812BU adapters and the USB link each is on.
+    Probe,
+    /// List the analog FPV bands and channels.
+    Channels,
+    /// Times channel changes: starts on FROM, then switches to TO and back, reporting how long each takes to
+    /// show a locked picture again (no window).
+    TuneTest {
+        #[arg(default_value = "R1")]
+        from: String,
+        #[arg(default_value = "R8")]
+        to: String,
+        #[arg(long, default_value_t = 3)]
+        rounds: u32,
+    },
+    /// Driver development: bring the adapter up with the Rust driver, as far as it is ported.
+    /// RTL8822B_TRACE=file logs every USB transfer (compare with scripts/trace-diff.py).
+    Bringup {
+        /// Stop after: firmware, mac, info, full.
+        #[arg(long, default_value = "info")]
+        stage: String,
+        /// Wi-Fi channel number (primary 20 MHz channel; 180 = 5900 MHz, central 182 at 40 MHz).
+        #[arg(long, default_value_t = 180)]
+        channel: u8,
+        /// Bandwidth in MHz: 20, 40 or 80.
+        #[arg(long, default_value_t = 40)]
+        bw: u32,
+    },
+    /// Record raw IQ with the Rust driver and streamer (40 MS/s, path A) to OUT.cs16 + OUT.json.
+    Record {
+        /// The transmitter's frequency in MHz, e.g. 5917 for R8.
+        mhz: u32,
+        /// Capture name, e.g. captures/r8_rust (writes captures/r8_rust.cs16 and .json).
+        out: std::path::PathBuf,
+        /// Seconds to record (each is ~160 MB).
+        #[arg(long, default_value_t = 5.0)]
+        seconds: f64,
+        /// Fixed gain in dB (IGI = 0x50 - dB / 0.95).
+        #[arg(long, default_value_t = 30)]
+        gain_db: u32,
+        /// Tune to the grid point nearest the transmitter instead of ~6 MHz below it (does not decode: the chip's
+        /// DC filter eats FM video near its centre).
+        #[arg(long)]
+        centre: bool,
+    },
+    /// Live view, full screen on any display. Keys: F full screen, H overlay, arrows channel / band, Q quit.
+    Live {
+        /// Channel to watch, e.g. R8.
+        #[arg(default_value = "R8")]
+        channel: String,
+        /// Fixed gain in dB.
+        #[arg(long, default_value_t = 30)]
+        gain_db: u32,
+        /// Start in full screen.
+        #[arg(long)]
+        fullscreen: bool,
+        /// Don't wait for the display's refresh (lowest delay; the picture may tear).
+        #[arg(long)]
+        no_vsync: bool,
+    },
+}
+
+fn main() -> Result<()> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .format_timestamp_millis()
+        .init();
+    match Cli::parse().command {
+        Command::Probe => probe(),
+        Command::Bringup { stage, channel, bw } => {
+            use rtl8822b::Stage;
+            let st = match stage.as_str() {
+                "firmware" => Stage::Firmware,
+                "mac" => Stage::MacCfg,
+                "info" => Stage::GeneralInfo,
+                "full" => Stage::Full,
+                s => anyhow::bail!("unknown stage {s}"),
+            };
+            let t0 = std::time::Instant::now();
+            let mut dev = rtl8822b::Device::open(None)?;
+            dev.bring_up(st, channel, bw)?;
+            println!(
+                "bring-up to {stage}: ok in {:.2} s ({}, rfe {})",
+                t0.elapsed().as_secs_f64(),
+                if dev.chip.usb.superspeed {
+                    "USB 3"
+                } else {
+                    "USB 2"
+                },
+                dev.rfe
+            );
+            Ok(())
+        }
+        Command::Record {
+            mhz,
+            out,
+            seconds,
+            gain_db,
+            centre,
+        } => record::run(mhz, &out, seconds, gain_db, centre),
+        Command::Channels => {
+            for band in Band::ALL {
+                let list: Vec<String> = (1..=8)
+                    .filter_map(|n| Channel::new(band, n))
+                    .map(|c| format!("{c} {}", c.mhz()))
+                    .collect();
+                println!("{:<9} {}", band.name(), list.join("  "));
+            }
+            Ok(())
+        }
+        Command::Live {
+            channel,
+            gain_db,
+            fullscreen,
+            no_vsync,
+        } => {
+            let c = Channel::parse(&channel)
+                .ok_or_else(|| anyhow::anyhow!("unknown channel {channel}"))?;
+            live::run(live::Options {
+                channel: c,
+                gain_db,
+                fullscreen,
+                vsync: !no_vsync,
+            })
+        }
+        Command::TuneTest { from, to, rounds } => tune_test(&from, &to, rounds),
+    }
+}
+
+fn tune_test(from: &str, to: &str, rounds: u32) -> Result<()> {
+    use fpv_radio::{Live, LiveConfig, RadioState};
+    use std::time::{Duration, Instant};
+    let parse = |c: &str| Channel::parse(c).ok_or_else(|| anyhow::anyhow!("unknown channel {c}"));
+    let (a, b) = (parse(from)?, parse(to)?);
+    let mut live = Live::start(
+        LiveConfig {
+            tx_mhz: u32::from(a.mhz()),
+            gain_db: 30,
+            decoder: fpv_dsp::decoder::DecoderOpts::default(),
+            frontend: fpv_dsp::frontend::FrontEndOpts {
+                channel_filter: true,
+            },
+            on_lines: None,
+        },
+        std::sync::Arc::new(|_: &fpv_dsp::decoder::Frame| {}),
+    );
+    // first start: wait for streaming
+    let t0 = Instant::now();
+    while live.status().state != RadioState::Streaming {
+        anyhow::ensure!(
+            t0.elapsed() < Duration::from_secs(10),
+            "no stream: {:?}",
+            live.status().state
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    println!(
+        "first start on {a}: streaming after {:.0} ms",
+        t0.elapsed().as_secs_f64() * 1e3
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    for i in 0..rounds * 2 {
+        let c = if i % 2 == 0 { b } else { a };
+        let frames0 = live.status().decoder.frames;
+        let t = Instant::now();
+        live.retune(u32::from(c.mhz()));
+        // wait for the stream to stop, then restart on the new channel
+        let (mut t_stream, mut t_lock) = (None, None);
+        while t.elapsed() < Duration::from_secs(4) {
+            let st = live.status();
+            if t_stream.is_none()
+                && st.tx_mhz == u32::from(c.mhz())
+                && st.state == RadioState::Streaming
+            {
+                t_stream = Some(t.elapsed());
+            }
+            if t_stream.is_some()
+                && t_lock.is_none()
+                && st.decoder.frames > frames0 + 1
+                && st.decoder.lock_recent > 0.9
+            {
+                t_lock = Some(t.elapsed());
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let st = live.status();
+        let ms = |d: Option<Duration>| {
+            d.map_or("-".into(), |d| format!("{:.0} ms", d.as_secs_f64() * 1e3))
+        };
+        println!(
+            "{c} ({} MHz): streaming after {}, locked picture after {} | {:.1} dBFS, carrier {}, lock {:.2}, restarts {}",
+            c.mhz(),
+            ms(t_stream),
+            ms(t_lock),
+            st.power_dbfs,
+            if st.carrier_found {
+                format!("{:+.2} MHz", st.offset_hz / 1e6)
+            } else {
+                "not found".into()
+            },
+            st.decoder.lock_recent,
+            st.restarts
+        );
+    }
+    live.stop();
+    Ok(())
+}
+
+fn probe() -> Result<()> {
+    let found = rtl8822b::find_adapters()?;
+    if found.is_empty() {
+        println!("No RTL8812BU adapter found.");
+        println!("Supported IDs:");
+        for a in rtl8822b::SUPPORTED_ADAPTERS {
+            let note = if a.tested { "" } else { " (untested)" };
+            println!(
+                "  {:04x}:{:04x}  {}{note}",
+                a.vendor_id, a.product_id, a.name
+            );
+        }
+        return Ok(());
+    }
+    for f in &found {
+        let port: Vec<String> = f.port_chain.iter().map(u8::to_string).collect();
+        println!(
+            "{:04x}:{:04x}  {}  bus {} port {}  {}",
+            f.adapter.vendor_id,
+            f.adapter.product_id,
+            f.product_string.as_deref().unwrap_or(f.adapter.name),
+            f.bus_id,
+            port.join("."),
+            match f.speed {
+                LinkSpeed::Usb3 => "USB 3: good for 40 MS/s video",
+                LinkSpeed::Usb2OrSlower =>
+                    "USB 2: too slow for video. Use a USB 3 port (the adapter starts on USB 2 after plugging in; the driver will switch it)",
+                LinkSpeed::Unknown => "link speed unknown",
+            }
+        );
+    }
+    Ok(())
+}

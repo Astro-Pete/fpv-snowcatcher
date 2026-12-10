@@ -1,0 +1,468 @@
+//! replay: inspect, decode and compare recorded IQ captures offline.
+//!
+//! `decode` is the Rust counterpart of upstream's `kp_replay`: the same scan, offset choice, chunking and
+//! per-second report, so the two can be compared line for line and frame for frame (`compare`).
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use fpv_dsp::spectrum::{Psd, check_video, find_humps, nearest_channel};
+use fpv_dsp::{Cf32, DecoderOpts, Frame, FrontEnd, FrontEndOpts};
+use fpv_dvr::capture::{CaptureMeta, Cs16Reader, read_meta, sample_count};
+use std::fs::File;
+use std::io::{BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+#[derive(Parser)]
+#[command(version, about = "Offline tools for .cs16 IQ captures")]
+struct Cli {
+    /// Log the decoder's messages (acquisitions, lock losses); -v twice for debug.
+    #[arg(short, long, action = clap::ArgAction::Count, global = true)]
+    verbose: u8,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Show a capture's metadata, length and signal level.
+    Info { capture: PathBuf },
+    /// Decode a capture: per-second lock report, optional raw frames (RGBX, as kp_replay --frames).
+    Decode {
+        capture: PathBuf,
+        /// Carrier offset from the stream centre (Hz); default: the first hump with video.
+        #[arg(long, allow_hyphen_values = true)]
+        offset: Option<f64>,
+        /// Start this many seconds in.
+        #[arg(long, default_value_t = 0.0)]
+        start: f64,
+        /// Decode only this many seconds (0: all).
+        #[arg(long, default_value_t = 0.0)]
+        seconds: f64,
+        /// Write every frame here, raw RGBX (720 x 480 or 576, 4 bytes per pixel).
+        #[arg(long)]
+        frames: Option<PathBuf>,
+        /// Weave two fields into each frame instead of one picture per field.
+        #[arg(long)]
+        woven: bool,
+        /// Brightness filter: classic (low-pass + notch) instead of comb.
+        #[arg(long)]
+        classic: bool,
+        /// Sparkle repair: FM clicks patched, badly hit lines redrawn.
+        #[arg(long)]
+        repair: bool,
+        /// Adaptive comb: notch where the line before differs (OSD text).
+        #[arg(long)]
+        adaptive_comb: bool,
+        /// Smooth lines: edge-based interpolation instead of doubled lines.
+        #[arg(long)]
+        smooth: bool,
+        /// Channel filter: +-7 MHz around the carrier before the discriminator.
+        #[arg(long)]
+        channel_filter: bool,
+        /// Also take the picture row by row (as the live view does) and check it adds up to each finished picture.
+        #[arg(long)]
+        check_lines: bool,
+    },
+    /// Compare two raw frame files (e.g. the Rust and C++ decoders' output of the same capture).
+    Compare {
+        a: PathBuf,
+        b: PathBuf,
+        #[arg(long, default_value_t = 720)]
+        width: usize,
+        #[arg(long, default_value_t = 480)]
+        height: usize,
+        /// Write frame N of both files side by side as a PPM image.
+        #[arg(long)]
+        show: Option<usize>,
+        #[arg(long, default_value = "compare.ppm")]
+        out: PathBuf,
+    },
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let level = match cli.verbose {
+        0 => log::LevelFilter::Warn,
+        1 => log::LevelFilter::Info,
+        _ => log::LevelFilter::Debug,
+    };
+    env_logger::Builder::new()
+        .filter_level(level)
+        .format_timestamp(None)
+        .init();
+    match cli.command {
+        Command::Info { capture } => info(&capture),
+        Command::Decode {
+            capture,
+            offset,
+            start,
+            seconds,
+            frames,
+            woven,
+            classic,
+            repair,
+            adaptive_comb,
+            smooth,
+            channel_filter,
+            check_lines,
+        } => {
+            let o = DecoderOpts {
+                fields: !woven,
+                comb_luma: !classic,
+                repair,
+                adaptive_comb,
+                smooth_lines: smooth,
+                ..DecoderOpts::default()
+            };
+            decode(
+                &capture,
+                offset,
+                start,
+                seconds,
+                frames.as_deref(),
+                o,
+                FrontEndOpts { channel_filter },
+                check_lines,
+            )
+        }
+        Command::Compare {
+            a,
+            b,
+            width,
+            height,
+            show,
+            out,
+        } => compare(&a, &b, width, height, show, &out),
+    }
+}
+
+/// The stream's centre frequency: `centre_hz`, or (wsdr_probe) the primary Wi-Fi channel, +2 at 40 MS/s.
+fn centre_hz(meta: &CaptureMeta) -> Option<f64> {
+    meta.centre_hz.or_else(|| {
+        let ch = meta.channel? + if meta.sample_rate >= 40e6 { 2.0 } else { 0.0 };
+        Some((5000.0 + 5.0 * ch) * 1e6)
+    })
+}
+
+fn info(path: &Path) -> Result<()> {
+    let meta = read_meta(path)?;
+    let n = sample_count(path)?;
+    println!("file:        {}", path.display());
+    println!("sample rate: {:.3} MS/s", meta.sample_rate / 1e6);
+    if let Some(c) = centre_hz(&meta) {
+        println!("centre:      {:.3} MHz", c / 1e6);
+    }
+    if let Some(s) = meta.shift_hz {
+        println!("shift:       {:+.3} MHz", s / 1e6);
+    }
+    if let Some(g) = meta.gain_db {
+        println!("gain:        {g} dB");
+    }
+    println!("samples:     {n} ({:.3} s)", n as f64 / meta.sample_rate);
+
+    let (mut sum, mut peak, mut count) = (0.0f64, 0.0f32, 0u64);
+    let mut r = Cs16Reader::open(path)?;
+    let mut block = Vec::new();
+    while r.read_block(&mut block, 1 << 16)? > 0 {
+        for s in &block {
+            let p = s.norm_sqr();
+            sum += f64::from(p);
+            peak = peak.max(p.sqrt());
+        }
+        count += block.len() as u64;
+    }
+    if count > 0 {
+        println!(
+            "mean power:  {:.1} dBFS",
+            10.0 * (sum / count as f64).log10()
+        );
+        println!("peak:        {:.1} dBFS", 20.0 * f64::from(peak).log10());
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode(
+    path: &Path,
+    offset: Option<f64>,
+    start: f64,
+    seconds: f64,
+    frames_out: Option<&Path>,
+    o: DecoderOpts,
+    fo: FrontEndOpts,
+    check_lines: bool,
+) -> Result<()> {
+    let meta = read_meta(path).ok();
+    let fs = meta.as_ref().map_or(40e6, |m| m.sample_rate);
+    let centre = meta.as_ref().and_then(centre_hz).unwrap_or(f64::NAN);
+    // samples as upstream's tools read them: the chip's 12-bit value (int16 / 16)
+    let open = || -> Result<Cs16Reader> {
+        let mut r = Cs16Reader::open(path)?.with_scale(1.0 / 16.0);
+        r.seek_samples((start * fs) as u64)?;
+        Ok(r)
+    };
+
+    // ---- scanner view: humps in the first 25 ms, a sync check on the first 100 ms ----
+    let mut offset = offset;
+    {
+        let mut r = open()?;
+        let want = (0.1 * fs) as usize;
+        let mut buf: Vec<Cf32> = Vec::with_capacity(want);
+        let mut block = Vec::new();
+        while buf.len() < want && r.read_block(&mut block, (want - buf.len()).min(65536))? > 0 {
+            buf.extend_from_slice(&block);
+        }
+        let mut psd = Psd::new(1024);
+        psd.add(&buf[..buf.len().min((0.025 * fs) as usize)]);
+        let humps = find_humps(&psd.db(), fs, 0.42 * fs);
+        eprintln!(
+            "scan: {} hump(s) in +-{:.0} MHz around {:.1} MHz",
+            humps.len(),
+            0.42 * fs / 1e6,
+            centre / 1e6
+        );
+        for h in &humps {
+            let vc = check_video(&buf, fs, h.offset_hz);
+            let mhz = (centre + h.offset_hz) / 1e6;
+            let ch = nearest_channel(mhz, 6.0).map_or("--".to_string(), |c| c.to_string());
+            eprintln!(
+                "  {:+.2} MHz ({mhz:.1} MHz {ch}) width {:.1} MHz snr {:.1} dB -> {} {} lock {:.2} dev {:.1} MHz",
+                h.offset_hz / 1e6,
+                h.width_hz / 1e6,
+                h.snr_db,
+                if vc.video { "VIDEO" } else { "no video" },
+                vc.std_name,
+                vc.lock,
+                vc.dev_mhz
+            );
+            if offset.is_none() && vc.video {
+                offset = Some(h.offset_hz);
+            }
+        }
+    }
+    let offset = offset.unwrap_or_else(|| {
+        eprintln!("no video found; pass --offset");
+        -1e6
+    });
+
+    // ---- decode ----
+    let size = Arc::new(Mutex::new((0usize, 0usize)));
+    let writer: Option<Arc<Mutex<BufWriter<File>>>> = match frames_out {
+        Some(p) => Some(Arc::new(Mutex::new(BufWriter::with_capacity(
+            1 << 22,
+            File::create(p).with_context(|| p.display().to_string())?,
+        )))),
+        None => None,
+    };
+    // --check-lines: the picture as rebuilt from the rows the line sink hands on, and (frames, mismatching, rows)
+    let rows = Arc::new(Mutex::new((Vec::<u8>::new(), 0u64, 0u64, 0u64)));
+    let sink = {
+        let (size, writer, rows) = (size.clone(), writer.clone(), rows.clone());
+        Box::new(move |f: &Frame| {
+            if check_lines {
+                let mut r = rows.lock().unwrap();
+                r.1 += 1;
+                if r.0 != f.data {
+                    r.2 += 1;
+                }
+            }
+            *size.lock().unwrap() = (f.width, f.height);
+            if let Some(w) = &writer {
+                w.lock().unwrap().write_all(f.data).expect("writing frames");
+            }
+        })
+    };
+    let mut fe = FrontEnd::new(fs, offset, Some(sink), o, fo);
+    if check_lines {
+        let rows = rows.clone();
+        fe.decoder_mut()
+            .set_line_sink(Some(Box::new(move |l: &fpv_dsp::Lines| {
+                let mut r = rows.lock().unwrap();
+                if r.0.len() != l.data.len() {
+                    r.0 = vec![0; l.data.len()];
+                }
+                let rowb = l.width * 4;
+                r.0[l.y0 * rowb..l.y1 * rowb].copy_from_slice(&l.data[l.y0 * rowb..l.y1 * rowb]);
+                r.3 += (l.y1 - l.y0) as u64;
+            })));
+    }
+    let total = if seconds > 0.0 {
+        (seconds * fs) as u64
+    } else {
+        u64::MAX
+    };
+    let mut r = open()?;
+    let (mut block, mut dbuf, mut bad) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut t_demod, mut t_decode) = (0.0f64, 0.0f64);
+    let (mut done, mut next_report, mut last_frames) = (0u64, fs as u64, 0u64);
+    let t0 = Instant::now();
+    while done < total {
+        let n = r.read_block(&mut block, (total - done).min(65536) as usize)?;
+        if n == 0 {
+            break;
+        }
+        let ta = Instant::now();
+        fe.demod(&block, &mut dbuf, o.repair.then_some(&mut bad));
+        let tb = Instant::now();
+        fe.decode(
+            &dbuf,
+            o.repair.then_some(bad.as_slice()).filter(|b| !b.is_empty()),
+        );
+        t_demod += (tb - ta).as_secs_f64();
+        t_decode += tb.elapsed().as_secs_f64();
+        done += n as u64;
+        if done >= next_report {
+            next_report += fs as u64;
+            let s = fe.stats();
+            eprintln!(
+                "t={:5.1}s {} {} lock(recent) {:.2} lines {}/{} fields {} frames +{} acq {} lost {} tip {:.2} blank {:.2} colour {} (burst err {:.2})",
+                done as f64 / fs,
+                if s.acquiring { "ACQ " } else { "LOCK" },
+                s.std_name,
+                s.lock_recent,
+                s.lines_locked,
+                s.lines,
+                s.fields,
+                s.frames - last_frames,
+                s.acquisitions,
+                s.losses,
+                s.tip,
+                s.blank,
+                if s.colour { "on" } else { "off" },
+                s.burst_err
+            );
+            last_frames = s.frames;
+        }
+    }
+    if let Some(w) = &writer {
+        w.lock().unwrap().flush()?;
+    }
+    let dt = t0.elapsed().as_secs_f64();
+    let s = fe.stats();
+    let (fw, fh) = *size.lock().unwrap();
+    let secs = done as f64 / fs;
+    eprintln!(
+        "done: {secs:.2} s of IQ in {dt:.2} s ({:.1}x realtime), offset {:+.3} MHz, frames {} ({fw}x{fh}), acquisitions {}, losses {}, lines locked {:.1}%",
+        secs / dt,
+        offset / 1e6,
+        s.frames,
+        s.acquisitions,
+        s.losses,
+        if s.lines > 0 {
+            100.0 * s.lines_locked as f64 / s.lines as f64
+        } else {
+            0.0
+        }
+    );
+    if check_lines {
+        let r = rows.lock().unwrap();
+        eprintln!(
+            "check-lines: {} pictures, {} differ from the rows handed on ({} rows handed on)",
+            r.1, r.2, r.3
+        );
+    }
+    if s.clicks_repaired > 0 || s.lines_kept > 0 {
+        eprintln!(
+            "repair: {} clicks patched, {} lines redrawn",
+            s.clicks_repaired, s.lines_kept
+        );
+    }
+    eprintln!(
+        "cpu per second of IQ: demod {:.0} ms, decode {:.0} ms",
+        t_demod / secs * 1e3,
+        t_decode / secs * 1e3
+    );
+    Ok(())
+}
+
+fn read_frame(f: &mut File, buf: &mut [u8]) -> Result<bool> {
+    let mut got = 0;
+    while got < buf.len() {
+        let n = f.read(&mut buf[got..])?;
+        if n == 0 {
+            return Ok(false);
+        }
+        got += n;
+    }
+    Ok(true)
+}
+
+fn compare(a: &Path, b: &Path, w: usize, h: usize, show: Option<usize>, out: &Path) -> Result<()> {
+    let fsz = w * h * 4;
+    let (la, lb) = (
+        std::fs::metadata(a)?.len() as usize / fsz,
+        std::fs::metadata(b)?.len() as usize / fsz,
+    );
+    println!(
+        "frames: {} in {}, {} in {}",
+        la,
+        a.display(),
+        lb,
+        b.display()
+    );
+    if la == 0 || lb == 0 {
+        bail!("no frames to compare");
+    }
+    let (mut fa, mut fb) = (File::open(a)?, File::open(b)?);
+    let (mut ba, mut bb) = (vec![0u8; fsz], vec![0u8; fsz]);
+    let (mut worst, mut worst_i, mut sum_psnr, mut nf) = (f64::INFINITY, 0usize, 0.0, 0usize);
+    let (mut identical, mut max_diff_all) = (0usize, 0u8);
+    let mut shown = false;
+    for i in 0..la.min(lb) {
+        if !read_frame(&mut fa, &mut ba)? || !read_frame(&mut fb, &mut bb)? {
+            break;
+        }
+        let (mut se, mut maxd) = (0u64, 0u8);
+        for p in 0..w * h {
+            for c in 0..3 {
+                let d = ba[p * 4 + c].abs_diff(bb[p * 4 + c]);
+                se += u64::from(d) * u64::from(d);
+                maxd = maxd.max(d);
+            }
+        }
+        let mse = se as f64 / (w * h * 3) as f64;
+        let psnr = if mse == 0.0 {
+            99.0
+        } else {
+            10.0 * (255.0f64 * 255.0 / mse).log10()
+        };
+        if mse == 0.0 {
+            identical += 1;
+        }
+        max_diff_all = max_diff_all.max(maxd);
+        sum_psnr += psnr;
+        nf += 1;
+        if psnr < worst {
+            worst = psnr;
+            worst_i = i;
+        }
+        if show == Some(i) {
+            write_side_by_side(out, &ba, &bb, w, h)?;
+            shown = true;
+        }
+    }
+    println!(
+        "compared {nf} frames: mean PSNR {:.1} dB, worst {worst:.1} dB (frame {worst_i}), {identical} identical, largest pixel difference {max_diff_all}",
+        sum_psnr / nf as f64
+    );
+    if shown {
+        println!("wrote {}", out.display());
+    }
+    Ok(())
+}
+
+fn write_side_by_side(out: &Path, a: &[u8], b: &[u8], w: usize, h: usize) -> Result<()> {
+    let mut f = BufWriter::new(File::create(out)?);
+    writeln!(f, "P6 {} {} 255", 2 * w, h)?;
+    for y in 0..h {
+        for src in [a, b] {
+            for x in 0..w {
+                let p = (y * w + x) * 4;
+                f.write_all(&src[p..p + 3])?;
+            }
+        }
+    }
+    Ok(())
+}

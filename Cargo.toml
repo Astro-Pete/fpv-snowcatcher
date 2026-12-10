@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/rtl8822b",
+    "crates/wsdr",
+    "crates/fpv-dsp",
+    "crates/fpv-radio",
+    "crates/fpv-dvr",
+    "apps/fpv-rx",
+    "tools/replay",
+    "tools/sim",
+]
+exclude = ["upstream"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only"
+description = "Analog 5.8 GHz FPV video receiver and DVR for RTL8812BU USB Wi-Fi adapters used as SDRs"
+publish = false
+
+[workspace.dependencies]
+rtl8822b = { path = "crates/rtl8822b" }
+wsdr = { path = "crates/wsdr" }
+fpv-dsp = { path = "crates/fpv-dsp" }
+fpv-radio = { path = "crates/fpv-radio" }
+fpv-dvr = { path = "crates/fpv-dvr" }
+num-complex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+nusb = "0.2"
+log = "0.4"
+env_logger = { version = "0.11", default-features = false }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "wgpu"] }
+crossbeam-channel = "0.5"
+
+[profile.release]
+debug = 1            # keep symbols for profiling the DSP
+lto = "thin"
+
+[profile.dev.package."*"]
+opt-level = 2        # dependencies fast even in debug builds

@@ -1,0 +1,12 @@
+/target/
+/upstream/
+# IQ captures are large (≈160 MB/s at 40 MS/s): keep them out of git
+*.cs16
+*.sigmf-data
+/captures/
+# DVR output
+*.mp4
+*.mkv
+.DS_Store
+/firmware/*.bin
+!/firmware/streamer/*.bin

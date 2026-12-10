@@ -1,0 +1,11 @@
+[package]
+name = "fpv-dsp"
+description = "Analog FPV (FM, PAL/NTSC composite) video decoder. Port of fpvDROID native/dsp. Pure DSP, no I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+num-complex.workspace = true
+log.workspace = true

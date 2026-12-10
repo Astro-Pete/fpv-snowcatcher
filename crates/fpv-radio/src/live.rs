@@ -1,0 +1,498 @@
+//! The live receiver: a radio thread (adapter bring-up, streaming, restarts) and a DSP thread (carrier search,
+//! demodulation, decoding), joined by a bounded queue of banks that drops rather than stalls the stream.
+//!
+//! The stream callback must never block: the chip ships a bank every 205 us at 40 MS/s, and a late host makes it
+//! drop banks or end the run. So banks go into a bounded queue; when the DSP falls behind, the newest is dropped and
+//! counted.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
+use fpv_dsp::Cf32;
+use fpv_dsp::decoder::{DecoderOpts, DecoderStats, Frame, Lines};
+use fpv_dsp::frontend::{FrontEnd, FrontEndOpts};
+use fpv_dsp::spectrum::{Psd, find_humps};
+use wsdr::{BANK_BYTES, BANK_SAMPLES, LaRingCfg, StreamCfg, la_i, la_q};
+
+/// Banks queued between the radio and the DSP (~52 ms at 40 MS/s; normally almost empty).
+const QUEUE_BANKS: usize = 256;
+/// The chip is tuned this far below the transmitter: its DC filter eats FM video near its centre.
+const OFFSET_BELOW_MHZ: i32 = 6;
+/// Carrier search: the first 25 ms after each (re)start.
+const SCAN_SAMPLES: usize = 1 << 20;
+/// The repeated search while no carrier is found: 6.5 ms, short enough not to hold the decoder up.
+const RESCAN_SAMPLES: usize = 1 << 18;
+
+pub type FrameCallback = Arc<dyn Fn(&Frame) + Send + Sync>;
+/// Rows of the picture as they are finished (low-latency display).
+pub type LinesCallback = Arc<dyn Fn(&Lines) + Send + Sync>;
+
+#[derive(Clone)]
+pub struct LiveConfig {
+    /// The transmitter's frequency.
+    pub tx_mhz: u32,
+    pub gain_db: u32,
+    pub decoder: DecoderOpts,
+    pub frontend: FrontEndOpts,
+    /// Rows as they are finished, besides whole pictures (field mode).
+    pub on_lines: Option<LinesCallback>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RadioState {
+    /// Looking for the adapter, or bringing it up.
+    Starting(String),
+    Streaming,
+    /// The stream stopped on a fault and is being started again.
+    Restarting(String),
+    /// Waiting before trying again (for example: no adapter, or it is on USB 2).
+    Error(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct LiveStatus {
+    pub state: RadioState,
+    pub tx_mhz: u32,
+    pub centre_mhz: i32,
+    /// Where the carrier was found, from the chip's centre.
+    pub offset_hz: f64,
+    /// Whether the carrier search found a hump near the expected place.
+    pub carrier_found: bool,
+    pub banks: u64,
+    /// Banks the DSP was too slow for (dropped at the queue).
+    pub queue_drops: u64,
+    /// Banks the stream itself dropped or the chip skipped, over the current run.
+    pub stream_drops: u64,
+    pub restarts: u32,
+    /// Mean power of the last second, dBFS.
+    pub power_dbfs: f32,
+    pub decoder: DecoderStats,
+    pub std_name: &'static str,
+}
+
+impl LiveStatus {
+    fn new(tx_mhz: u32) -> Self {
+        LiveStatus {
+            state: RadioState::Starting("starting".into()),
+            tx_mhz,
+            centre_mhz: centre_for(tx_mhz),
+            offset_hz: 0.0,
+            carrier_found: false,
+            banks: 0,
+            queue_drops: 0,
+            stream_drops: 0,
+            restarts: 0,
+            power_dbfs: f32::NEG_INFINITY,
+            decoder: DecoderStats::default(),
+            std_name: "",
+        }
+    }
+}
+
+/// The chip's centre (a 5 MHz grid point, the central channel of 40 MHz) for a transmitter.
+pub fn centre_for(tx_mhz: u32) -> i32 {
+    5000 + 5 * ((tx_mhz as i32 - 5000 - OFFSET_BELOW_MHZ + 2) / 5)
+}
+
+enum Msg {
+    /// A new run: the DSP starts afresh (carrier search, new decoder).
+    Reset {
+        fs: f64,
+        expect_hz: f64,
+    },
+    Bank(Box<[u8]>),
+}
+
+struct Shared {
+    stop: AtomicBool,
+    /// 0: none, else the transmitter MHz to retune to.
+    retune: AtomicU32,
+    status: Mutex<LiveStatus>,
+}
+
+pub struct Live {
+    shared: Arc<Shared>,
+    radio: Option<JoinHandle<()>>,
+    dsp: Option<JoinHandle<()>>,
+}
+
+impl Live {
+    pub fn start(cfg: LiveConfig, on_frame: FrameCallback) -> Live {
+        let shared = Arc::new(Shared {
+            stop: AtomicBool::new(false),
+            retune: AtomicU32::new(0),
+            status: Mutex::new(LiveStatus::new(cfg.tx_mhz)),
+        });
+        let (tx, rx) = bounded::<Msg>(QUEUE_BANKS);
+        let (pool_tx, pool_rx) = bounded::<Box<[u8]>>(QUEUE_BANKS + 8);
+        let radio = {
+            let (shared, cfg) = (shared.clone(), cfg.clone());
+            std::thread::Builder::new()
+                .name("fpv-radio".into())
+                .spawn(move || radio_thread(&shared, cfg, &tx, &pool_rx))
+                .expect("radio thread")
+        };
+        let dsp = {
+            let shared = shared.clone();
+            std::thread::Builder::new()
+                .name("fpv-dsp".into())
+                .spawn(move || dsp_thread(&shared, cfg, &rx, &pool_tx, on_frame))
+                .expect("dsp thread")
+        };
+        Live {
+            shared,
+            radio: Some(radio),
+            dsp: Some(dsp),
+        }
+    }
+
+    pub fn status(&self) -> LiveStatus {
+        self.shared.status.lock().unwrap().clone()
+    }
+
+    /// Tune to another transmitter frequency (the adapter is brought up again on the new channel, ~1.7 s).
+    pub fn retune(&self, tx_mhz: u32) {
+        self.shared.retune.store(tx_mhz, Ordering::Relaxed);
+    }
+
+    pub fn stop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.radio.take() {
+            let _ = h.join();
+        }
+        if let Some(h) = self.dsp.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn set_state(shared: &Shared, s: RadioState) {
+    shared.status.lock().unwrap().state = s;
+}
+
+/// Sleeps up to `d`, waking early on stop or retune.
+fn pause(shared: &Shared, d: Duration) {
+    let t0 = Instant::now();
+    while t0.elapsed() < d
+        && !shared.stop.load(Ordering::Relaxed)
+        && shared.retune.load(Ordering::Relaxed) == 0
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Receiver<Box<[u8]>>) {
+    let mut tx_mhz = cfg.tx_mhz;
+    let prologue = match rtl8822b::fw::find_firmware()
+        .ok_or_else(|| "rtw8822b_fw.bin not found".to_string())
+        .and_then(|p| std::fs::read(&p).map_err(|e| e.to_string()))
+        .and_then(|fw| wsdr::cpu::vendor_prologue(&fw).map_err(|e| e.to_string()))
+    {
+        Ok(p) => p,
+        Err(e) => {
+            set_state(shared, RadioState::Error(format!("firmware: {e}")));
+            return;
+        }
+    };
+    let igi = (0x50 - (cfg.gain_db as i32 * 100 + 47) / 95).clamp(0x1c, 0x50) as u8;
+    let scfg = StreamCfg {
+        la: LaRingCfg {
+            rate_sel: 1,
+            dma_type: 0,
+            igi: Some(igi),
+            no_cca: true,
+            dfir: 40,
+            ..Default::default()
+        },
+        depth: 256,
+        ..Default::default()
+    };
+    while !shared.stop.load(Ordering::Relaxed) {
+        let r = shared.retune.swap(0, Ordering::Relaxed);
+        if r != 0 {
+            tx_mhz = r;
+        }
+        let mut centre = centre_for(tx_mhz);
+        {
+            let mut s = shared.status.lock().unwrap();
+            s.tx_mhz = tx_mhz;
+            s.centre_mhz = centre;
+            s.state = RadioState::Starting(format!("bringing the adapter up on {tx_mhz} MHz"));
+        }
+        let mut dev = match rtl8822b::Device::open(None) {
+            Ok(d) => d,
+            Err(e) => {
+                set_state(shared, RadioState::Error(format!("adapter: {e}")));
+                pause(shared, Duration::from_secs(1));
+                continue;
+            }
+        };
+        if !dev.chip.usb.superspeed {
+            set_state(
+                shared,
+                RadioState::Error("the adapter is on USB 2: plug it into a USB 3 port".into()),
+            );
+            drop(dev);
+            pause(shared, Duration::from_secs(2));
+            continue;
+        }
+        let primary = ((centre - 5000) / 5 - 2) as u8;
+        if let Err(e) = dev.bring_up(rtl8822b::Stage::Full, primary, 40) {
+            set_state(shared, RadioState::Error(format!("bring-up: {e}")));
+            drop(dev);
+            pause(shared, Duration::from_secs(1));
+            continue;
+        }
+        // stream runs on this device until a stop, a retune, or repeated faults (then the adapter is opened again)
+        let mut quick_fails = 0;
+        loop {
+            let expect_hz = f64::from(tx_mhz as i32 - centre) * 1e6;
+            if tx
+                .send(Msg::Reset {
+                    fs: scfg.fs(),
+                    expect_hz,
+                })
+                .is_err()
+            {
+                return;
+            }
+            let t_run = Instant::now();
+            let mut first = true;
+            let st = wsdr::stream::run(
+                &dev.chip.usb,
+                &scfg,
+                &prologue,
+                |bank, _| {
+                    if shared.stop.load(Ordering::Relaxed)
+                        || shared.retune.load(Ordering::Relaxed) != 0
+                    {
+                        return false;
+                    }
+                    if first {
+                        first = false;
+                        set_state(shared, RadioState::Streaming);
+                    }
+                    let mut b = pool
+                        .try_recv()
+                        .unwrap_or_else(|_| vec![0u8; BANK_BYTES].into_boxed_slice());
+                    b.copy_from_slice(bank);
+                    match tx.try_send(Msg::Bank(b)) {
+                        Ok(()) => {}
+                        Err(TrySendError::Full(_)) => {
+                            shared.status.lock().unwrap().queue_drops += 1
+                        }
+                        Err(TrySendError::Disconnected(_)) => return false,
+                    }
+                    true
+                },
+                Some(&shared.stop),
+            );
+            {
+                let mut s = shared.status.lock().unwrap();
+                s.stream_drops = u64::from(st.mid_drops + st.start_late_skips);
+            }
+            if shared.stop.load(Ordering::Relaxed) {
+                break;
+            }
+            let r = shared.retune.swap(0, Ordering::Relaxed);
+            if r != 0 {
+                // a quick retune on the running adapter; a full bring-up only if that fails
+                let t = Instant::now();
+                tx_mhz = r;
+                centre = centre_for(tx_mhz);
+                let primary = ((centre - 5000) / 5 - 2) as u8;
+                {
+                    let mut s = shared.status.lock().unwrap();
+                    s.tx_mhz = tx_mhz;
+                    s.centre_mhz = centre;
+                    s.state = RadioState::Starting(format!("tuning to {tx_mhz} MHz"));
+                }
+                match dev.retune(primary, 40) {
+                    Ok(()) => {
+                        log::info!(
+                            "retune to {tx_mhz} MHz took {:.0} ms",
+                            t.elapsed().as_secs_f64() * 1e3
+                        );
+                        quick_fails = 0;
+                        continue;
+                    }
+                    Err(e) => {
+                        log::warn!("quick retune failed ({e}): bringing the adapter up again");
+                        shared.retune.store(tx_mhz, Ordering::Relaxed);
+                        break;
+                    }
+                }
+            }
+            if st.error.is_empty() {
+                continue;
+            }
+            log::warn!(
+                "stream stopped after {:.1} s: {}",
+                t_run.elapsed().as_secs_f64(),
+                st.error
+            );
+            {
+                let mut s = shared.status.lock().unwrap();
+                s.restarts += 1;
+                s.state = RadioState::Restarting(st.error.clone());
+            }
+            quick_fails = if t_run.elapsed() < Duration::from_secs(2) {
+                quick_fails + 1
+            } else {
+                0
+            };
+            if quick_fails >= 3 || !matches!(dev.chip.r8(0x00F0), Ok(v) if v != 0 && v != 0xff) {
+                // the adapter no longer streams (or was unplugged): open it again from scratch
+                break;
+            }
+        }
+    }
+}
+
+fn dsp_thread(
+    shared: &Shared,
+    cfg: LiveConfig,
+    rx: &Receiver<Msg>,
+    pool: &Sender<Box<[u8]>>,
+    on_frame: FrameCallback,
+) {
+    let mut fe: Option<FrontEnd> = None;
+    let mut fs = 40e6;
+    let mut expect_hz = 0.0;
+    let mut scan: Vec<Cf32> = Vec::new();
+    let mut iq = vec![Cf32::new(0.0, 0.0); BANK_SAMPLES];
+    let (mut e2, mut n_e2) = (0f64, 0u64);
+    let mut t_report = Instant::now();
+    let (mut found, mut t_rescan) = (false, Instant::now());
+    loop {
+        let msg = match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(m) => m,
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                if shared.stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                continue;
+            }
+            Err(_) => return,
+        };
+        match msg {
+            Msg::Reset {
+                fs: f,
+                expect_hz: x,
+            } => {
+                fs = f;
+                expect_hz = x;
+                fe = None;
+                found = false;
+                scan.clear();
+            }
+            Msg::Bank(b) => {
+                for (s, w) in iq.iter_mut().zip(b.as_chunks::<8>().0) {
+                    let w = u64::from_le_bytes(*w);
+                    *s = Cf32::new(la_i(w) as f32, la_q(w) as f32);
+                }
+                let _ = pool.try_send(b);
+                for s in &iq {
+                    e2 += f64::from(s.norm_sqr());
+                }
+                n_e2 += iq.len() as u64;
+                // no carrier at the start (transmitter off?): keep looking, once a second
+                if fe.is_some() && !found && t_rescan.elapsed() >= Duration::from_secs(1) {
+                    scan.extend_from_slice(&iq);
+                    if scan.len() >= RESCAN_SAMPLES {
+                        let (shift, ok) = find_carrier(&scan, fs, expect_hz);
+                        scan.clear();
+                        t_rescan = Instant::now();
+                        if ok {
+                            found = true;
+                            if let Some(fe) = &mut fe {
+                                fe.set_shift(shift);
+                            }
+                            let mut s = shared.status.lock().unwrap();
+                            s.offset_hz = shift;
+                            s.carrier_found = true;
+                            log::info!("carrier found at {:+.2} MHz", shift / 1e6);
+                        }
+                    }
+                }
+                match &mut fe {
+                    Some(fe) => fe.feed(&iq),
+                    None => {
+                        scan.extend_from_slice(&iq);
+                        if scan.len() >= SCAN_SAMPLES {
+                            let (shift, ok) = find_carrier(&scan, fs, expect_hz);
+                            let cb = on_frame.clone();
+                            let mut f = FrontEnd::new(
+                                fs,
+                                shift,
+                                Some(Box::new(move |fr: &Frame| cb(fr))),
+                                cfg.decoder,
+                                cfg.frontend,
+                            );
+                            if let Some(cb) = cfg.on_lines.clone() {
+                                f.decoder_mut()
+                                    .set_line_sink(Some(Box::new(move |l: &Lines| cb(l))));
+                            }
+                            f.feed(&scan);
+                            scan.clear();
+                            fe = Some(f);
+                            (found, t_rescan) = (ok, Instant::now());
+                            let mut s = shared.status.lock().unwrap();
+                            s.offset_hz = shift;
+                            s.carrier_found = ok;
+                        }
+                    }
+                }
+                let mut s = shared.status.lock().unwrap();
+                s.banks += 1;
+                if let Some(fe) = &fe {
+                    s.decoder = fe.stats();
+                    s.std_name = s.decoder.std_name;
+                }
+                if t_report.elapsed() >= Duration::from_secs(1) && n_e2 > 0 {
+                    // full scale is the 12-bit LA value (2048) on each of I and Q
+                    s.power_dbfs =
+                        (10.0 * (e2 / n_e2 as f64 / (2.0 * 2048.0 * 2048.0)).log10()) as f32;
+                    (e2, n_e2) = (0.0, 0);
+                    t_report = Instant::now();
+                }
+            }
+        }
+    }
+}
+
+/// The carrier's offset from the chip's centre: the spectral hump nearest the expected offset, within 4 MHz.
+fn find_carrier(x: &[Cf32], fs: f64, expect_hz: f64) -> (f64, bool) {
+    let mut psd = Psd::new(1024);
+    psd.add(x);
+    find_humps(&psd.db(), fs, 0.42 * fs)
+        .iter()
+        .filter(|h| (h.offset_hz - expect_hz).abs() < 4e6)
+        .min_by(|a, b| {
+            (a.offset_hz - expect_hz)
+                .abs()
+                .total_cmp(&(b.offset_hz - expect_hz).abs())
+        })
+        .map_or((expect_hz, false), |h| (h.offset_hz, true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn centres() {
+        // R8 5917 -> 5910 (as fpv-rx record and the capture script tune it)
+        assert_eq!(centre_for(5917), 5910);
+        assert_eq!(centre_for(5658), 5650);
+    }
+}

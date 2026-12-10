@@ -1,0 +1,13 @@
+[package]
+name = "sim"
+description = "Synthetic analog FPV signal generator (tests without hardware)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fpv-dsp.workspace = true
+fpv-dvr.workspace = true
+anyhow.workspace = true
+clap.workspace = true

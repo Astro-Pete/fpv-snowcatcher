@@ -1,0 +1,22 @@
+[package]
+name = "fpv-rx"
+description = "Desktop analog FPV receiver and DVR."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rtl8822b.workspace = true
+wsdr.workspace = true
+serde_json.workspace = true
+fpv-dsp.workspace = true
+fpv-radio.workspace = true
+fpv-dvr.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+env_logger = { workspace = true, features = ["auto-color", "humantime"] }
+log.workspace = true
+eframe.workspace = true
+crossbeam-channel.workspace = true
+num-complex.workspace = true
