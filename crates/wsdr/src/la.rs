@@ -11,6 +11,7 @@ pub struct LaRingCfg {
     /// fs = 80 MHz >> rate_sel (1 = 40, 2 = 20 MS/s).
     pub rate_sel: u32,
     /// 0 = path A 12+12-bit IQ, 4 = both paths (A in bits 0..24, B in 24..48).
+    /// 0: path A alone; `DMA_BOTH_PATHS`: path A and path B in one word (A in the same bits).
     pub dma_type: u32,
     pub dbg_port: u32,
     /// 0x808[28] = 0: the CCK block freezes the bus while it holds a frame.
@@ -171,6 +172,13 @@ impl Default for La8822b {
         Self::new()
     }
 }
+
+/// LA dma_type with both RX paths in one word: path A I/Q in [11:0]/[23:12] as with 0, path B in [35:24]/[47:36]
+/// (wifi-sdr `kDmaBothPaths8822b`, which PlayRX streams). On a host slow to collect (a Windows PC: the bank before
+/// still shipping as the ADC reaches the end of this one) dma_type 0 came back with the last ~700 samples of most
+/// banks written twice each (bright dashes in the picture), while PlayRX, streaming this mode, was clean on the
+/// same PC. Whether the mode is what makes the difference is measured by `StreamStats::repeats`.
+pub const DMA_BOTH_PATHS: u32 = 4;
 
 /// LA word -> 12-bit I / Q (path A layout; path B is the same 24 bits up).
 #[inline]

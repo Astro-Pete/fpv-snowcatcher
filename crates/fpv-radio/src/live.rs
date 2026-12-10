@@ -305,7 +305,7 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
     let scfg = StreamCfg {
         la: LaRingCfg {
             rate_sel: 1,
-            dma_type: 0,
+            dma_type: wsdr::la::DMA_BOTH_PATHS,
             igi: Some(igi),
             no_cca: true,
             dfir: 40,

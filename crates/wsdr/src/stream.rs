@@ -154,6 +154,8 @@ pub struct StreamStats {
     pub stale: u32,
     /// Stale windows put back (`mend_window`).
     pub repaired: u32,
+    /// Samples equal to the one before (path A): the ADC's writes stalling on the chip. ~0 on a healthy stream.
+    pub repeats: u64,
     pub start_retries: u32,
     pub start_late_skips: u32,
     pub mid_drops: u32,
@@ -860,6 +862,12 @@ fn stream_loop(
             }
         }
         seen[b] = true;
+        st.repeats += bank[..BANK_BYTES]
+            .as_chunks::<8>()
+            .0
+            .windows(2)
+            .filter(|w| w[0][..3] == w[1][..3])
+            .count() as u64;
         st.banks += 1;
         st.stale += u32::from(bi.stale);
         st.late_max_us = st.late_max_us.max(bi.late_us);

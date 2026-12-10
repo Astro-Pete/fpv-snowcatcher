@@ -50,7 +50,7 @@ pub fn run(
     let cfg = StreamCfg {
         la: LaRingCfg {
             rate_sel: 1,
-            dma_type: 0,
+            dma_type: wsdr::la::DMA_BOTH_PATHS,
             igi: Some(igi),
             no_cca: true,
             dfir: 40,
@@ -125,7 +125,7 @@ pub fn run(
     };
 
     log::info!(
-        "stream: {} banks ({} samples, {:.3} s) in {:.3} s wall; strays {} stale {} (windows mended {}) dropped {} skipped {} mended {} retries {}; late max {:.1} us, ship max {:.1} us, end max {:.1} us; rms {rms:.1}",
+        "stream: {} banks ({} samples, {:.3} s) in {:.3} s wall; strays {} stale {} (windows mended {}) repeated samples {} dropped {} skipped {} mended {} retries {}; late max {:.1} us, ship max {:.1} us, end max {:.1} us; rms {rms:.1}",
         st.banks,
         samples,
         samples as f64 / fs,
@@ -133,6 +133,7 @@ pub fn run(
         st.strays,
         st.stale,
         st.repaired,
+        st.repeats,
         st.mid_drops + st.start_late_skips,
         st.skipped,
         st.mended,
