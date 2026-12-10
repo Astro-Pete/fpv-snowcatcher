@@ -83,6 +83,8 @@ pub struct LiveStatus {
     pub banks: u64,
     /// Banks the DSP was too slow for (dropped at the queue).
     pub queue_drops: u64,
+    /// Lost banks stood in for (`MAX_FILL_BANKS`).
+    pub filled: u64,
     /// Banks the stream itself dropped or the chip skipped, over the current run.
     pub stream_drops: u64,
     pub restarts: u32,
@@ -113,6 +115,7 @@ impl LiveStatus {
             demod_load: 0.0,
             decode_load: 0.0,
             queue_drops: 0,
+            filled: 0,
             stream_drops: 0,
             restarts: 0,
             power_dbfs: f32::NEG_INFINITY,
@@ -130,12 +133,14 @@ pub fn centre_for(tx_mhz: u32) -> i32 {
 
 enum Msg {
     /// A new run: the DSP starts afresh (carrier search, new decoder).
-    Reset {
-        fs: f64,
-        expect_hz: f64,
-    },
-    Bank(Box<[u8]>),
+    Reset { fs: f64, expect_hz: f64 },
+    /// A bank and its number in the run (BankInfo::seq): a jump means banks were lost on the way.
+    Bank(Box<[u8]>, u32),
 }
+
+/// Lost banks up to this many in a row (3.3 ms at 40 MS/s) are stood in for, so the decoder's line and field
+/// timing carries on through the hole; a longer hole is a break, and the decoder finds its way back as usual.
+const MAX_FILL_BANKS: u32 = 16;
 
 struct Shared {
     stop: AtomicBool,
@@ -378,7 +383,7 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
                 &dev.chip.usb,
                 &scfg,
                 &prologue,
-                |bank, _| {
+                |bank, bi| {
                     if shared.stop.load(Ordering::Relaxed)
                         || shared.retune.load(Ordering::Relaxed) != 0
                         || shared.scan.load(Ordering::Relaxed) != 0
@@ -393,7 +398,7 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
                         .try_recv()
                         .unwrap_or_else(|_| vec![0u8; BANK_BYTES].into_boxed_slice());
                     b.copy_from_slice(bank);
-                    match tx.try_send(Msg::Bank(b)) {
+                    match tx.try_send(Msg::Bank(b, bi.seq)) {
                         Ok(()) => {}
                         Err(TrySendError::Full(_)) => {
                             shared.status.lock().unwrap().queue_drops += 1
@@ -671,6 +676,9 @@ fn demod_loop(
     let mut fs = 40e6;
     let mut expect_hz = 0.0;
     let mut scan: Vec<Cf32> = Vec::new();
+    let mut last_seq: Option<u32> = None;
+    let mut last_iq = Cf32::new(0.0, 0.0);
+    let mut fill = vec![Cf32::new(0.0, 0.0); BANK_SAMPLES];
     let mut iq = vec![Cf32::new(0.0, 0.0); BANK_SAMPLES];
     let (mut e2, mut n_e2) = (0f64, 0u64);
     let mut t_report = Instant::now();
@@ -697,14 +705,39 @@ fn demod_loop(
                 fe = None;
                 found = false;
                 scan.clear();
+                last_seq = None;
             }
-            Msg::Bank(b) => {
+            Msg::Bank(b, seq) => {
                 let t_bank = Instant::now();
+                // Banks lost on the way (the stream dropped them, or this queue was full) leave a hole in time:
+                // fed straight on, every line after it is 3.2 lines early and the field torn until the decoder
+                // re-phases (a frame in eight shifted ~20 lines on a PC losing ~20 banks a second). Stood in for by
+                // the carrier at its own frequency, the hole is a few flat lines and the timing runs on through it.
+                let lost = last_seq.map_or(0, |l| seq.wrapping_sub(l).wrapping_sub(1));
+                last_seq = Some(seq);
+                if (1..=MAX_FILL_BANKS).contains(&lost)
+                    && let Some(fe) = &mut fe
+                {
+                    let step =
+                        Cf32::from_polar(1.0, (std::f64::consts::TAU * fe.shift() / fs) as f32);
+                    let mut z = last_iq;
+                    for s in fill.iter_mut() {
+                        z *= step;
+                        *s = z;
+                    }
+                    for _ in 0..lost {
+                        if !send(fe, &fill) {
+                            return;
+                        }
+                    }
+                    shared.status.lock().unwrap().filled += u64::from(lost);
+                }
                 for (s, w) in iq.iter_mut().zip(b.as_chunks::<8>().0) {
                     let w = u64::from_le_bytes(*w);
                     *s = Cf32::new(la_i(w) as f32, la_q(w) as f32);
                 }
                 let _ = pool.try_send(b);
+                last_iq = iq[BANK_SAMPLES - 1];
                 for s in &iq {
                     e2 += f64::from(s.norm_sqr());
                 }

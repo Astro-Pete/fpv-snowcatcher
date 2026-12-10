@@ -691,7 +691,7 @@ impl eframe::App for App {
             self.log_t = Instant::now();
             let st = self.live.status();
             log::info!(
-                "live: {:?} {} lock {:.2} colour {} | {:.0} fps, line age {:.2} ms, {:.0} rows/repaint | {:.1} dBFS, carrier {:+.2} MHz | banks {} drops {} queue {} restarts {} | DSP load {:.0}%",
+                "live: {:?} {} lock {:.2} colour {} | {:.0} fps, line age {:.2} ms, {:.0} rows/repaint | {:.1} dBFS, carrier {:+.2} MHz | banks {} drops {} queue {} filled {} restarts {} | DSP load {:.0}%",
                 st.state,
                 st.std_name,
                 st.decoder.lock_recent,
@@ -704,6 +704,7 @@ impl eframe::App for App {
                 st.banks,
                 st.stream_drops,
                 st.queue_drops,
+                st.filled,
                 st.restarts,
                 st.dsp_load * 100.0
             );
