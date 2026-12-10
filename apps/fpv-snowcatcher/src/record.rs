@@ -125,7 +125,7 @@ pub fn run(
     };
 
     log::info!(
-        "stream: {} banks ({} samples, {:.3} s) in {:.3} s wall; strays {} stale {} (windows mended {}) repeated samples {} dropped {} skipped {} mended {} retries {}; late max {:.1} us, ship max {:.1} us, end max {:.1} us; rms {rms:.1}",
+        "stream: {} banks ({} samples, {:.3} s) in {:.3} s wall; strays {} stale {} (windows mended {}) held samples {} unwritten {} dropped {} skipped {} mended {} retries {}; late max {:.1} us, ship max {:.1} us, end max {:.1} us; rms {rms:.1}",
         st.banks,
         samples,
         samples as f64 / fs,
@@ -134,6 +134,7 @@ pub fn run(
         st.stale,
         st.repaired,
         st.repeats,
+        st.unwritten,
         st.mid_drops + st.start_late_skips,
         st.skipped,
         st.mended,

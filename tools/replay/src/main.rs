@@ -71,6 +71,9 @@ enum Command {
         #[arg(long, default_value = "high")]
         quality: String,
     },
+    /// Fill in the samples the chip's capture failed to write (wsdr::Holes, as the live stream does), into a new
+    /// capture. For captures recorded before the stream did this itself.
+    Mend { capture: PathBuf, out: PathBuf },
     /// Compare two raw frame files (e.g. the Rust and C++ decoders' output of the same capture).
     Compare {
         a: PathBuf,
@@ -136,6 +139,7 @@ fn main() -> Result<()> {
                 record.as_deref().map(|d| (d, quality.as_str())),
             )
         }
+        Command::Mend { capture, out } => mend(&capture, &out),
         Command::Compare {
             a,
             b,
@@ -522,5 +526,61 @@ fn write_side_by_side(out: &Path, a: &[u8], b: &[u8], w: usize, h: usize) -> Res
             }
         }
     }
+    Ok(())
+}
+
+/// `replay mend`: the capture's samples through wsdr::Holes a bank (8192 samples) at a time, banks alternating
+/// between the chip's two buffers as they do in the stream.
+fn mend(path: &std::path::Path, out: &std::path::Path) -> Result<()> {
+    use std::io::{Read, Write};
+    let n = wsdr::BANK_SAMPLES;
+    let mut inp = std::io::BufReader::new(std::fs::File::open(path)?);
+    let mut w = std::io::BufWriter::new(std::fs::File::create(out)?);
+    let mut raw = vec![0u8; 4 * n];
+    let mut bank = vec![0u8; 8 * n];
+    let mut holes = wsdr::Holes::new();
+    let (mut held, mut unwritten, mut banks) = (0u64, 0u64, 0u64);
+    let t0 = std::time::Instant::now();
+    let mut busy = std::time::Duration::ZERO;
+    loop {
+        match inp.read_exact(&mut raw) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(e.into()),
+        }
+        for k in 0..n {
+            let i = i16::from_le_bytes([raw[4 * k], raw[4 * k + 1]]) >> 4;
+            let q = i16::from_le_bytes([raw[4 * k + 2], raw[4 * k + 3]]) >> 4;
+            let word = (i as u64 & 0xFFF) | ((q as u64 & 0xFFF) << 12);
+            bank[8 * k..8 * k + 8].copy_from_slice(&word.to_le_bytes());
+        }
+        let t = std::time::Instant::now();
+        let c = holes.mend(&mut bank, (banks % 2) as usize);
+        busy += t.elapsed();
+        held += u64::from(c.held);
+        unwritten += u64::from(c.unwritten);
+        for k in 0..n {
+            let word = u64::from_le_bytes(bank[8 * k..8 * k + 8].try_into().unwrap());
+            raw[4 * k..4 * k + 2].copy_from_slice(&((wsdr::la_i(word) as i16) << 4).to_le_bytes());
+            raw[4 * k + 2..4 * k + 4]
+                .copy_from_slice(&((wsdr::la_q(word) as i16) << 4).to_le_bytes());
+        }
+        w.write_all(&raw)?;
+        banks += 1;
+    }
+    w.flush()?;
+    let meta_in = path.with_extension("json");
+    if meta_in.exists() {
+        std::fs::copy(&meta_in, out.with_extension("json"))?;
+    }
+    println!(
+        "mend: {banks} banks; held {held} ({:.1} a bank), unwritten {unwritten} ({:.1} a bank); \
+         {:.1} us a bank filling in ({:.1}% of a bank's time), {:.2} s in all",
+        held as f64 / banks.max(1) as f64,
+        unwritten as f64 / banks.max(1) as f64,
+        busy.as_secs_f64() * 1e6 / banks.max(1) as f64,
+        busy.as_secs_f64() / banks.max(1) as f64 / (n as f64 / 40e6) * 100.0,
+        t0.elapsed().as_secs_f64()
+    );
     Ok(())
 }

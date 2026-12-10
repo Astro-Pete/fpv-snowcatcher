@@ -11,12 +11,14 @@
 //! receiver (wifi-sdr `receiver.cpp`) comes with the live app (Phase 3).
 
 pub mod cpu;
+mod holes;
 pub mod la;
 pub mod reg;
 pub mod stream;
 #[cfg(windows)]
 mod winusb;
 
+pub use holes::{HoleCount, Holes};
 pub use la::{LaRingCfg, la_i, la_q};
 pub use stream::{BANK_BYTES, BANK_SAMPLES, BankInfo, StreamCfg, StreamStats};
 

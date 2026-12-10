@@ -154,8 +154,10 @@ pub struct StreamStats {
     pub stale: u32,
     /// Stale windows put back (`mend_window`).
     pub repaired: u32,
-    /// Samples equal to the one before (path A): the ADC's writes stalling on the chip. ~0 on a healthy stream.
+    /// Samples the chip's capture failed to write, filled in (`Holes`): held (the sample before again, near a
+    /// bank's end) and unwritten (the buffer's value from two banks ago, near its start). 0 on a healthy host.
     pub repeats: u64,
+    pub unwritten: u64,
     pub start_retries: u32,
     pub start_late_skips: u32,
     pub mid_drops: u32,
@@ -585,6 +587,7 @@ fn stream_loop(
     let mut mend = vec![0u8; 2 * FULL];
     let mut cur: Vec<u8> = Vec::with_capacity(FULL);
     let mut seen = [false; 2];
+    let mut holes = crate::Holes::new();
     let first_ms =
         ((4.0 * cfg.period_us() + f64::from(cfg.guard_us.max(0))) / 1000.0).max(20.0) as u64;
 
@@ -841,6 +844,7 @@ fn stream_loop(
         }
         if late_skip {
             seen[b] = true;
+            holes.forget(b);
             seq = seq.wrapping_add(1);
             continue;
         }
@@ -862,12 +866,9 @@ fn stream_loop(
             }
         }
         seen[b] = true;
-        st.repeats += bank[..BANK_BYTES]
-            .as_chunks::<8>()
-            .0
-            .windows(2)
-            .filter(|w| w[0][..3] == w[1][..3])
-            .count() as u64;
+        let hc = holes.mend(&mut bank[..BANK_BYTES], b);
+        st.repeats += u64::from(hc.held);
+        st.unwritten += u64::from(hc.unwritten);
         st.banks += 1;
         st.stale += u32::from(bi.stale);
         st.late_max_us = st.late_max_us.max(bi.late_us);

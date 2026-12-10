@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 fpv-dsp.workspace = true
 fpv-dvr.workspace = true
+wsdr.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 log.workspace = true
