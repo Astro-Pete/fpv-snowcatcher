@@ -34,17 +34,6 @@ pub struct Device {
     mac: MacInit,
 }
 
-/// Powers the chip down (card disable) when the program lets go of it, so it stops capturing and sending: a chip
-/// left streaming kept a Windows PC's USB busy (and the mouse laggy) until the adapter was unplugged.
-impl Drop for Device {
-    fn drop(&mut self) {
-        match power::power_off(&self.chip) {
-            Ok(()) => log::info!("adapter powered down"),
-            Err(e) => log::debug!("power-down on close: {e}"),
-        }
-    }
-}
-
 impl Device {
     pub fn open(want: Option<(u16, u16)>) -> Result<Self> {
         let usb = Usb::open(want)?;
