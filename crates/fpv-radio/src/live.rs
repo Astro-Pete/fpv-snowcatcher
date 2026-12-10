@@ -230,10 +230,22 @@ impl Drop for Live {
 fn realtime_thread(radio: bool) {
     use windows_sys::Win32::Media::timeBeginPeriod;
     use windows_sys::Win32::System::Threading::{
-        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_NORMAL,
+        AvSetMmThreadCharacteristicsW, GetCurrentThread, SetThreadPriority,
+        THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_NORMAL,
     };
     unsafe {
         timeBeginPeriod(1);
+        // PlayRX: the radio thread in Windows' "Pro Audio" multimedia class (MMCSS), which schedules it ahead of
+        // ordinary threads while still leaving the rest of the machine its share.
+        if radio {
+            let name: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
+            let mut idx = 0u32;
+            if !AvSetMmThreadCharacteristicsW(name.as_ptr(), &mut idx).is_null() {
+                log::info!("radio thread: MMCSS Pro Audio");
+                return;
+            }
+            log::warn!("radio thread: MMCSS not available, using above-normal priority");
+        }
         let p = if radio {
             THREAD_PRIORITY_ABOVE_NORMAL
         } else {
@@ -250,6 +262,16 @@ fn realtime_thread(radio: bool) {
 
 #[cfg(not(windows))]
 fn realtime_thread(_radio: bool) {}
+
+/// For a thread that streams from the adapter outside the live engine (`record`): the same scheduling.
+pub fn radio_thread_priority() {
+    realtime_thread(true);
+}
+
+/// The stream settings the live engine uses on this OS (queued reads, tolerated drop bursts).
+pub fn stream_tuning() -> (usize, u32) {
+    (TRANSFER_DEPTH, MAX_DROP_BURST)
+}
 
 fn set_state(shared: &Shared, s: RadioState) {
     shared.status.lock().unwrap().state = s;

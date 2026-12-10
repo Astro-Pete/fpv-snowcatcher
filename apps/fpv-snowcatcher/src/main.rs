@@ -72,6 +72,9 @@ enum Command {
         /// DC filter eats FM video near its centre).
         #[arg(long)]
         centre: bool,
+        /// Stream without saving anything: a USB test (no window, no disk) that reports dropped and stray data.
+        #[arg(long)]
+        discard: bool,
     },
     /// Live view, full screen on any display. Keys: F full screen, H overlay, arrows channel / band, Q quit.
     Live {
@@ -142,7 +145,8 @@ fn run() -> Result<()> {
             seconds,
             gain_db,
             centre,
-        } => record::run(mhz, &out, seconds, gain_db, centre),
+            discard,
+        } => record::run(mhz, &out, seconds, gain_db, centre, discard),
         Command::Bench { seconds } => bench(seconds),
         Command::Channels => {
             for band in Band::ALL {

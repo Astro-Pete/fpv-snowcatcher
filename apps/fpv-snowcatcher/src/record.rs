@@ -10,7 +10,14 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use wsdr::{BANK_SAMPLES, LaRingCfg, StreamCfg, la_i, la_q};
 
-pub fn run(mhz: u32, out: &Path, seconds: f64, gain_db: u32, centre: bool) -> Result<()> {
+pub fn run(
+    mhz: u32,
+    out: &Path,
+    seconds: f64,
+    gain_db: u32,
+    centre: bool,
+    discard: bool,
+) -> Result<()> {
     if !(seconds > 0.0 && seconds < 3600.0) {
         bail!("--seconds must be between 0 and 3600");
     }
@@ -20,10 +27,14 @@ pub fn run(mhz: u32, out: &Path, seconds: f64, gain_db: u32, centre: bool) -> Re
     let primary = u8::try_from(grid - 2).context("frequency out of range")?;
     let centre_mhz = 5000 + 5 * grid;
     let igi = (0x50 - (gain_db as i32 * 100 + 47) / 95).clamp(0x1c, 0x50) as u8;
-    println!(
-        "transmitter {mhz} MHz, chip centre {centre_mhz} MHz (offset {} MHz), gain {gain_db} dB (IGI 0x{igi:02x}), {seconds} s -> {}.cs16",
+    log::info!(
+        "transmitter {mhz} MHz, chip centre {centre_mhz} MHz (offset {} MHz), gain {gain_db} dB (IGI 0x{igi:02x}), {seconds} s -> {}",
         mhz as i32 - centre_mhz,
-        out.display()
+        if discard {
+            "nowhere (USB test)".to_string()
+        } else {
+            format!("{}.cs16", out.display())
+        }
     );
 
     let t0 = Instant::now();
@@ -32,7 +43,7 @@ pub fn run(mhz: u32, out: &Path, seconds: f64, gain_db: u32, centre: bool) -> Re
         bail!("the adapter is on USB 2: 40 MS/s needs USB 3 (replug it into a USB 3 port)");
     }
     dev.bring_up(rtl8822b::Stage::Full, primary, 40)?;
-    println!("adapter up in {:.2} s", t0.elapsed().as_secs_f64());
+    log::info!("adapter up in {:.2} s", t0.elapsed().as_secs_f64());
     let fw_path = rtl8822b::fw::find_firmware().context("rtw8822b_fw.bin not found")?;
     let prologue = wsdr::cpu::vendor_prologue(&std::fs::read(&fw_path)?)?;
 
@@ -45,7 +56,9 @@ pub fn run(mhz: u32, out: &Path, seconds: f64, gain_db: u32, centre: bool) -> Re
             dfir: 40,
             ..Default::default()
         },
-        depth: 256,
+        // the live engine's settings for this OS, so a USB test here says how the live view will stream
+        depth: fpv_radio::live::stream_tuning().0,
+        max_drop_burst: fpv_radio::live::stream_tuning().1,
         ..Default::default()
     };
     let fs = cfg.fs();
@@ -54,13 +67,17 @@ pub fn run(mhz: u32, out: &Path, seconds: f64, gain_db: u32, centre: bool) -> Re
     // The stream callback only hands banks on; a writer thread converts and writes them (a file write can stall
     // longer than the chip's deadline).
     let cs16 = out.with_extension("cs16");
-    if let Some(dir) = cs16.parent() {
+    if !discard && let Some(dir) = cs16.parent() {
         std::fs::create_dir_all(dir).ok();
     }
-    let file = File::create(&cs16).with_context(|| format!("creating {}", cs16.display()))?;
+    let file = if discard {
+        None
+    } else {
+        Some(File::create(&cs16).with_context(|| format!("creating {}", cs16.display()))?)
+    };
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(2048);
     let writer = std::thread::spawn(move || -> std::io::Result<(u64, f64)> {
-        let mut w = BufWriter::with_capacity(1 << 22, file);
+        let mut w = file.map(|f| BufWriter::with_capacity(1 << 22, f));
         let mut iq = vec![0u8; BANK_SAMPLES * 4];
         let (mut n, mut e2) = (0u64, 0f64);
         for bank in rx {
@@ -71,13 +88,18 @@ pub fn run(mhz: u32, out: &Path, seconds: f64, gain_db: u32, centre: bool) -> Re
                 iq[4 * i..4 * i + 2].copy_from_slice(&(si as i16).to_le_bytes());
                 iq[4 * i + 2..4 * i + 4].copy_from_slice(&(sq as i16).to_le_bytes());
             }
-            w.write_all(&iq)?;
+            if let Some(w) = w.as_mut() {
+                w.write_all(&iq)?;
+            }
             n += BANK_SAMPLES as u64;
         }
-        w.flush()?;
+        if let Some(w) = w.as_mut() {
+            w.flush()?;
+        }
         Ok((n, e2))
     });
 
+    fpv_radio::live::radio_thread_priority();
     let mut got = 0u64;
     let mut overflow = false;
     let st = wsdr::stream::run(
@@ -102,7 +124,7 @@ pub fn run(mhz: u32, out: &Path, seconds: f64, gain_db: u32, centre: bool) -> Re
         0.0
     };
 
-    println!(
+    log::info!(
         "stream: {} banks ({} samples, {:.3} s) in {:.3} s wall; strays {} stale {} dropped {} skipped {} mended {} retries {}; late max {:.1} us, ship max {:.1} us, end max {:.1} us; rms {rms:.1}",
         st.banks,
         samples,
@@ -118,6 +140,12 @@ pub fn run(mhz: u32, out: &Path, seconds: f64, gain_db: u32, centre: bool) -> Re
         st.ship_max_us,
         st.end_max_us
     );
+    if discard {
+        if !st.error.is_empty() {
+            log::warn!("stream ended early: {}", st.error);
+        }
+        return Ok(());
+    }
     let meta = serde_json::json!({
         "format": "cs16",
         "layout": "int16 I,Q interleaved, 12-bit LA value << 4",
