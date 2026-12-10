@@ -25,6 +25,12 @@ enum Command {
     Probe,
     /// List the analog FPV bands and channels.
     Channels,
+    /// Decoder speed test: decodes a synthetic 40 MS/s NTSC signal with the live settings, no adapter, no window,
+    /// and reports how many times faster than real time it ran (needs well over 1x to keep up live).
+    Bench {
+        #[arg(long, default_value_t = 4.0)]
+        seconds: f64,
+    },
     /// Scans the band and lists the channels with a signal (no window).
     Scan,
     /// Times channel changes: starts on FROM, then switches to TO and back, reporting how long each takes to
@@ -137,6 +143,7 @@ fn run() -> Result<()> {
             gain_db,
             centre,
         } => record::run(mhz, &out, seconds, gain_db, centre),
+        Command::Bench { seconds } => bench(seconds),
         Command::Channels => {
             for band in Band::ALL {
                 let list: Vec<String> = (1..=8)
@@ -390,6 +397,101 @@ fn init_log() {
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS
     );
+}
+
+/// See `Command::Bench`. The signal: NTSC lines (sync, blanking, a luminance ramp, a colour burst) with vertical
+/// sync every 262.5 lines, frequency-modulated at the levels seen from a real transmitter (sync tip -6 MHz,
+/// blanking -2.3 MHz, white +4 MHz) on a carrier 7 MHz above the centre, plus a little noise.
+fn bench(seconds: f64) -> Result<()> {
+    use fpv_dsp::{Cf32, DecoderOpts, FrontEnd, FrontEndOpts};
+    use std::time::{Duration, Instant};
+    const FS: f64 = 40e6;
+    const BLOCK: usize = 8192;
+    let line_s = 63.555e-6;
+    let mut fe = FrontEnd::new(
+        FS,
+        7e6,
+        None,
+        DecoderOpts {
+            repair: true,
+            smooth_lines: true,
+            ..Default::default()
+        },
+        FrontEndOpts {
+            channel_filter: true,
+        },
+    );
+    let (mut phase, mut t) = (0f64, 0f64);
+    let mut rng = 0x2545_f491_4f6c_dd1du64;
+    let mut buf = vec![Cf32::new(0.0, 0.0); BLOCK];
+    let total = (seconds * FS) as usize;
+    let mut busy = Duration::ZERO;
+    let mut done = 0;
+    while done < total {
+        for x in buf.iter_mut() {
+            let line = (t / line_s).floor();
+            let u = (t - line * line_s) / line_s; // 0..1 across the line
+            let in_field = line % 262.5;
+            let mhz = if in_field < 3.0 {
+                if u < 0.43 || (0.5..0.93).contains(&u) {
+                    -6.0
+                } else {
+                    -2.3
+                } // broad pulses
+            } else if u < 0.074 {
+                -6.0 // sync
+            } else if u < 0.17 {
+                // back porch with a 3.58 MHz burst
+                -2.3 + if (0.09..0.13).contains(&u) {
+                    0.6 * (2.0 * std::f64::consts::PI * 3.579545e6 * t).sin()
+                } else {
+                    0.0
+                }
+            } else if u < 0.98 {
+                -1.0 + 5.0 * (u - 0.17) / 0.81 // ramp up to white
+            } else {
+                -2.3
+            };
+            phase += 2.0 * std::f64::consts::PI * (7e6 + mhz * 1e6) / FS;
+            if phase > std::f64::consts::PI {
+                phase -= 2.0 * std::f64::consts::PI;
+            }
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            let n = ((rng >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 60.0;
+            *x = Cf32::new(
+                1200.0 * phase.cos() as f32 + n,
+                1200.0 * phase.sin() as f32 - n,
+            );
+            t += 1.0 / FS;
+        }
+        let t0 = Instant::now();
+        fe.feed(&buf);
+        busy += t0.elapsed();
+        done += BLOCK;
+    }
+    let st = fe.stats();
+    let x = (done as f64 / FS) / busy.as_secs_f64();
+    let msg = format!(
+        "bench: {:.1} s of 40 MS/s signal decoded in {:.2} s = {x:.2}x real time (DSP load {:.0}%), {} lock {:.0}%, {} fields",
+        done as f64 / FS,
+        busy.as_secs_f64(),
+        100.0 / x,
+        st.std_name,
+        if st.lines > 0 {
+            100.0 * st.lines_locked as f64 / st.lines as f64
+        } else {
+            0.0
+        },
+        st.fields
+    );
+    log::info!("{msg}");
+    println!("{msg}");
+    if x < 1.3 {
+        println!("too slow to keep up live on this computer (it needs about 1.3x or more)");
+    }
+    Ok(())
 }
 
 fn probe() -> Result<()> {

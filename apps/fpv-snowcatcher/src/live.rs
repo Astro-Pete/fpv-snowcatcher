@@ -97,6 +97,13 @@ pub fn run(o: Options) -> Result<()> {
             height: 256,
         })
         .with_fullscreen(o.fullscreen);
+    // Windows: DirectX 12 rather than Vulkan (wgpu's first pick), which on AMD integrated graphics shares the GPU
+    // with the desktop more smoothly. WGPU_BACKEND set by the user still wins.
+    #[cfg(windows)]
+    if std::env::var_os("WGPU_BACKEND").is_none() {
+        // SAFETY: at start-up, before the window or any other thread exists
+        unsafe { std::env::set_var("WGPU_BACKEND", "dx12") };
+    }
     let mut wgpu = eframe::egui_wgpu::WgpuConfiguration::default();
     wgpu.surface = eframe::egui_wgpu::SurfaceConfig {
         present_mode: if o.vsync {

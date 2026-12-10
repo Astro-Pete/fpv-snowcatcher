@@ -21,6 +21,9 @@ use crate::scan::{self, ScanResult};
 
 /// Banks queued between the radio and the DSP (~52 ms at 40 MS/s; normally almost empty).
 const QUEUE_BANKS: usize = 256;
+/// Stream failures allowed within FAIL_WINDOW before streaming stops and waits for the user.
+const FAIL_LIMIT: usize = 8;
+const FAIL_WINDOW: Duration = Duration::from_secs(30);
 /// The chip is tuned this far below the transmitter: its DC filter eats FM video near its centre.
 const OFFSET_BELOW_MHZ: i32 = 6;
 /// Carrier search: the first 25 ms after each (re)start.
@@ -274,6 +277,10 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
         depth: 256,
         ..Default::default()
     };
+    // stream failures over the last FAIL_WINDOW: too many and the USB link cannot carry the stream (port, hub,
+    // cable, controller); restarting over and over then only churns the USB stack, which on Windows can make
+    // the whole PC unresponsive. So stop and wait for the user instead.
+    let mut fails: std::collections::VecDeque<Instant> = std::collections::VecDeque::new();
     while !shared.stop.load(Ordering::Relaxed) {
         let r = shared.retune.swap(0, Ordering::Relaxed);
         if r != 0 {
@@ -428,6 +435,33 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
                 let mut s = shared.status.lock().unwrap();
                 s.restarts += 1;
                 s.state = RadioState::Restarting(st.error.clone());
+            }
+            let now = Instant::now();
+            fails.push_back(now);
+            while fails.front().is_some_and(|t| now - *t > FAIL_WINDOW) {
+                fails.pop_front();
+            }
+            if fails.len() >= FAIL_LIMIT {
+                fails.clear();
+                log::warn!(
+                    "{FAIL_LIMIT} stream failures in {} s: stopped (the USB link cannot keep up)",
+                    FAIL_WINDOW.as_secs()
+                );
+                set_state(
+                    shared,
+                    RadioState::Error(
+                        "the USB link keeps failing, so streaming stopped to keep the PC responsive. Try another \
+                         USB 3 port or a powered USB 3 hub, then press a channel key or S to try again"
+                            .into(),
+                    ),
+                );
+                while !shared.stop.load(Ordering::Relaxed)
+                    && shared.retune.load(Ordering::Relaxed) == 0
+                    && shared.scan.load(Ordering::Relaxed) == 0
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                break;
             }
             quick_fails = if t_run.elapsed() < Duration::from_secs(2) {
                 quick_fails + 1

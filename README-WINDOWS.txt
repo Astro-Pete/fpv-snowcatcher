@@ -28,6 +28,10 @@ FPV_Snowcatcher on Windows 10 / 11
    If the app cannot start (no adapter, wrong driver, USB 2 ...) the console
    shows why and waits for Enter.
 
+Speed test (no adapter needed): double-click  bench-windows.cmd
+It decodes a test signal and says how many times faster than real time this PC is
+(a 2024 Mac does about 2x; the live app needs about 1.3x or more).
+
 Keys: R record, S scan, A auto tune, F full screen, H hide controls,
 Up/Down channel, Left/Right band, Q quit.
 Recordings go to Videos\FPV DVR unless you choose another folder.
