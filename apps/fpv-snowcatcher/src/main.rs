@@ -425,7 +425,8 @@ fn bench(seconds: f64) -> Result<()> {
     let mut rng = 0x2545_f491_4f6c_dd1du64;
     let mut buf = vec![Cf32::new(0.0, 0.0); BLOCK];
     let total = (seconds * FS) as usize;
-    let mut busy = Duration::ZERO;
+    let (mut busy, mut busy_demod) = (Duration::ZERO, Duration::ZERO);
+    let (mut disc, mut bad) = (Vec::new(), Vec::new());
     let mut done = 0;
     while done < total {
         for x in buf.iter_mut() {
@@ -466,18 +467,30 @@ fn bench(seconds: f64) -> Result<()> {
             );
             t += 1.0 / FS;
         }
+        // the two stages timed apart: demodulation (filters, FM discriminator), then the video decoder
         let t0 = Instant::now();
-        fe.feed(&buf);
+        fe.demod(&buf, &mut disc, Some(&mut bad));
+        let t1 = Instant::now();
+        fe.decoder_mut()
+            .decode(&disc, Some(bad.as_slice()).filter(|b| !b.is_empty()));
         busy += t0.elapsed();
+        busy_demod += t1 - t0;
         done += BLOCK;
     }
     let st = fe.stats();
-    let x = (done as f64 / FS) / busy.as_secs_f64();
+    let secs = done as f64 / FS;
+    let (demod, decode) = (
+        busy_demod.as_secs_f64() / secs,
+        (busy - busy_demod).as_secs_f64() / secs,
+    );
+    // live, the two stages run on two cores: the busier one sets the pace
+    let x = 1.0 / demod.max(decode);
     let msg = format!(
-        "bench: {:.1} s of 40 MS/s signal decoded in {:.2} s = {x:.2}x real time (DSP load {:.0}%), {} lock {:.0}%, {} fields",
-        done as f64 / FS,
-        busy.as_secs_f64(),
-        100.0 / x,
+        "bench: {secs:.1} s of 40 MS/s signal: demod {:.0}% + decoder {:.0}% of a core; on two cores {x:.2}x real time \
+         (one core {:.2}x), {} lock {:.0}%, {} fields",
+        100.0 * demod,
+        100.0 * decode,
+        1.0 / (demod + decode),
         st.std_name,
         if st.lines > 0 {
             100.0 * st.lines_locked as f64 / st.lines as f64
@@ -490,6 +503,8 @@ fn bench(seconds: f64) -> Result<()> {
     println!("{msg}");
     if x < 1.3 {
         println!("too slow to keep up live on this computer (it needs about 1.3x or more)");
+    } else {
+        println!("fast enough to keep up live");
     }
     Ok(())
 }

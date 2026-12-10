@@ -30,7 +30,8 @@ FPV_Snowcatcher on Windows 10 / 11
 
 Speed test (no adapter needed): double-click  bench-windows.cmd
 It decodes a test signal and says how many times faster than real time this PC is
-(a 2024 Mac does about 2x; the live app needs about 1.3x or more).
+(it reports the speed on two cores, as the live app runs; a Mac does about 3.7x,
+and the live app needs about 1.3x or more).
 
 Keys: R record, S scan, A auto tune, F full screen, H hide controls,
 Up/Down channel, Left/Right band, Q quit.

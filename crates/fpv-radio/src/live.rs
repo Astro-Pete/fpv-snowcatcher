@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use fpv_dsp::Cf32;
-use fpv_dsp::decoder::{DecoderOpts, DecoderStats, Frame, Lines};
+use fpv_dsp::decoder::{Decoder, DecoderOpts, DecoderStats, Frame, Lines};
 use fpv_dsp::frontend::{FrontEnd, FrontEndOpts};
 use fpv_dsp::spectrum::{Psd, find_humps};
 use wsdr::{BANK_BYTES, BANK_SAMPLES, LaRingCfg, StreamCfg, la_i, la_q};
@@ -77,8 +77,12 @@ pub struct LiveStatus {
     /// Banks the stream itself dropped or the chip skipped, over the current run.
     pub stream_drops: u64,
     pub restarts: u32,
-    /// The DSP thread's time per second of signal over the last second (1.0 = only just keeping up).
+    /// The busier of the two DSP stages: its time per second of signal over the last second (1.0 = only just
+    /// keeping up).
     pub dsp_load: f32,
+    /// The two stages apart: demodulation (filters, FM discriminator) and the video decoder, each on its own core.
+    pub demod_load: f32,
+    pub decode_load: f32,
     /// Mean power of the last second, dBFS.
     pub power_dbfs: f32,
     pub decoder: DecoderStats,
@@ -97,6 +101,8 @@ impl LiveStatus {
             carrier_found: false,
             banks: 0,
             dsp_load: 0.0,
+            demod_load: 0.0,
+            decode_load: 0.0,
             queue_drops: 0,
             stream_drops: 0,
             restarts: 0,
@@ -543,6 +549,92 @@ fn dsp_thread(
     pool: &Sender<Box<[u8]>>,
     on_frame: FrameCallback,
 ) {
+    // The video decoder runs on a thread of its own, fed the discriminator output: demodulation and decoding
+    // take about the same time, so two cores keep up where one could not (a laptop or mini PC core).
+    let (dec_tx, dec_rx) = bounded::<DecMsg>(DEC_QUEUE);
+    let (back_tx, back_rx) = bounded::<(Vec<f32>, Vec<u8>)>(DEC_QUEUE + 4);
+    std::thread::scope(|sc| {
+        std::thread::Builder::new()
+            .name("fpv-decode".into())
+            .spawn_scoped(sc, || {
+                realtime_thread(false);
+                decode_thread(shared, &cfg, &dec_rx, &back_tx, &on_frame);
+            })
+            .expect("decode thread");
+        demod_loop(shared, &cfg, rx, pool, &dec_tx, &back_rx);
+        drop(dec_tx); // ends the decode thread
+    });
+}
+
+/// Messages to the decode thread.
+enum DecMsg {
+    /// A new carrier: a fresh decoder at this discriminator rate.
+    New(f64),
+    /// Discriminator output (MHz) and, with sparkle repair, its click marks.
+    Data(Vec<f32>, Vec<u8>),
+}
+
+/// Discriminator blocks queued for the decoder (one per bank: ~0.2 ms each).
+const DEC_QUEUE: usize = 64;
+
+fn decode_thread(
+    shared: &Shared,
+    cfg: &LiveConfig,
+    rx: &Receiver<DecMsg>,
+    back: &Sender<(Vec<f32>, Vec<u8>)>,
+    on_frame: &FrameCallback,
+) {
+    let mut dec: Option<Decoder> = None;
+    let mut fs = 20e6;
+    let (mut busy, mut signal, mut t_report) = (Duration::ZERO, 0f64, Instant::now());
+    while let Ok(m) = rx.recv() {
+        match m {
+            DecMsg::New(f) => {
+                fs = f;
+                let cb = on_frame.clone();
+                let mut d = Decoder::new(f, Some(Box::new(move |fr: &Frame| cb(fr))), cfg.decoder);
+                if let Some(cb) = cfg.on_lines.clone() {
+                    d.set_line_sink(Some(Box::new(move |l: &Lines| cb(l))));
+                }
+                dec = Some(d);
+            }
+            DecMsg::Data(disc, bad) => {
+                if let Some(d) = &mut dec {
+                    let t0 = Instant::now();
+                    d.decode(&disc, Some(bad.as_slice()).filter(|b| !b.is_empty()));
+                    busy += t0.elapsed();
+                    signal += disc.len() as f64 / fs;
+                    let mut s = shared.status.lock().unwrap();
+                    s.decoder = d.stats();
+                    s.std_name = s.decoder.std_name;
+                    if t_report.elapsed() >= Duration::from_secs(1) {
+                        s.decode_load = (busy.as_secs_f64() / signal.max(1e-9)) as f32;
+                        s.dsp_load = s.demod_load.max(s.decode_load);
+                        (busy, signal, t_report) = (Duration::ZERO, 0.0, Instant::now());
+                    }
+                }
+                let _ = back.try_send((disc, bad));
+            }
+        }
+    }
+}
+
+fn demod_loop(
+    shared: &Shared,
+    cfg: &LiveConfig,
+    rx: &Receiver<Msg>,
+    pool: &Sender<Box<[u8]>>,
+    dec_tx: &Sender<DecMsg>,
+    back: &Receiver<(Vec<f32>, Vec<u8>)>,
+) {
+    let repair = cfg.decoder.repair;
+    // demodulate one block and hand it to the decoder (blocks when the decoder is behind: the bank queue in
+    // front of this thread then drops, never the radio)
+    let send = |fe: &mut FrontEnd, xs: &[Cf32]| -> bool {
+        let (mut disc, mut bad) = back.try_recv().unwrap_or_default();
+        fe.demod(xs, &mut disc, repair.then_some(&mut bad));
+        dec_tx.send(DecMsg::Data(disc, bad)).is_ok()
+    };
     let mut fe: Option<FrontEnd> = None;
     let mut fs = 40e6;
     let mut expect_hz = 0.0;
@@ -605,24 +697,22 @@ fn dsp_thread(
                     }
                 }
                 match &mut fe {
-                    Some(fe) => fe.feed(&iq),
+                    Some(fe) => {
+                        if !send(fe, &iq) {
+                            return;
+                        }
+                    }
                     None => {
                         scan.extend_from_slice(&iq);
                         if scan.len() >= SCAN_SAMPLES {
                             let (shift, ok) = find_carrier(&scan, fs, expect_hz);
-                            let cb = on_frame.clone();
-                            let mut f = FrontEnd::new(
-                                fs,
-                                shift,
-                                Some(Box::new(move |fr: &Frame| cb(fr))),
-                                cfg.decoder,
-                                cfg.frontend,
-                            );
-                            if let Some(cb) = cfg.on_lines.clone() {
-                                f.decoder_mut()
-                                    .set_line_sink(Some(Box::new(move |l: &Lines| cb(l))));
+                            // demodulation only here (its own decoder stays idle); decoding is on the decode thread
+                            let mut f = FrontEnd::new(fs, shift, None, cfg.decoder, cfg.frontend);
+                            if dec_tx.send(DecMsg::New(f.fs_demod())).is_err()
+                                || !send(&mut f, &scan)
+                            {
+                                return;
                             }
-                            f.feed(&scan);
                             scan.clear();
                             fe = Some(f);
                             (found, t_rescan) = (ok, Instant::now());
@@ -636,13 +726,10 @@ fn dsp_thread(
                 n_banks += 1;
                 let mut s = shared.status.lock().unwrap();
                 s.banks += 1;
-                if let Some(fe) = &fe {
-                    s.decoder = fe.stats();
-                    s.std_name = s.decoder.std_name;
-                }
                 if t_report.elapsed() >= Duration::from_secs(1) && n_e2 > 0 {
                     let signal = n_banks as f64 * BANK_SAMPLES as f64 / fs;
-                    s.dsp_load = (busy.as_secs_f64() / signal.max(1e-9)) as f32;
+                    s.demod_load = (busy.as_secs_f64() / signal.max(1e-9)) as f32;
+                    s.dsp_load = s.demod_load.max(s.decode_load);
                     (busy, n_banks) = (Duration::ZERO, 0);
                     // full scale is the 12-bit LA value (2048) on each of I and Q
                     s.power_dbfs =
