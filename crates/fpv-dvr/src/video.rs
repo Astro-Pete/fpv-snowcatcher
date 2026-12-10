@@ -210,6 +210,14 @@ impl Recorder {
         self.tx = None;
         if let Some(t) = self.thread.take() {
             let _ = t.join();
+            let s = self.stats();
+            log::info!(
+                "recording stopped after {:.1} s: {} pictures written, {} dropped (encoder behind), {:.1} MB",
+                self.started.elapsed().as_secs_f64(),
+                s.frames,
+                s.dropped,
+                s.bytes as f64 / 1e6
+            );
         }
     }
 }

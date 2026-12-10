@@ -20,9 +20,35 @@ $Dist = Join-Path $Root "dist\FPV_Snowcatcher"
 $Fw = Join-Path $Root "firmware\rtw8822b_fw.bin"
 $FwUrl = "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/rtw88/rtw8822b_fw.bin"
 $FwSha = "a72da690597bfa99d8eb6fc2ab090d18d8ad92ac2befd35db1c9e3662d8d8418"
+# NASM assembles the H.264 encoder's x86 code: without it the encoder builds as plain C, several times slower,
+# and the recorder drops pictures. Fetched once into tools\ (official release zip, checksum pinned).
+$NasmVer = "2.16.03"
+$NasmDir = Join-Path $Root "tools\nasm-$NasmVer"
+$NasmUrl = "https://www.nasm.us/pub/nasm/releasebuilds/$NasmVer/win64/nasm-$NasmVer-win64.zip"
+$NasmSha = "3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6"
 
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     throw "cargo not found: install Rust from https://rustup.rs and open a new PowerShell window"
+}
+
+Write-Host "== NASM (for the H.264 encoder)"
+if (Get-Command nasm -ErrorAction SilentlyContinue) {
+    Write-Host "using the NASM already installed"
+} else {
+    if (-not (Test-Path (Join-Path $NasmDir "nasm.exe"))) {
+        Write-Host "downloading NASM $NasmVer from nasm.us"
+        $Tools = Join-Path $Root "tools"
+        New-Item -ItemType Directory -Force -Path $Tools | Out-Null
+        $Zip = Join-Path $Tools "nasm.zip"
+        Invoke-WebRequest -Uri $NasmUrl -OutFile $Zip -UseBasicParsing
+        $got = (Get-FileHash -Algorithm SHA256 $Zip).Hash.ToLower()
+        if ($got -ne $NasmSha) { Remove-Item $Zip; throw "NASM download has the wrong checksum ($got)" }
+        Expand-Archive -Path $Zip -DestinationPath $Tools -Force
+        Remove-Item $Zip
+        # the encoder was built without NASM before: build it again
+        cargo clean --release -p openh264-sys2
+    }
+    $env:PATH = "$NasmDir;$env:PATH"
 }
 
 Write-Host "== building (release)"

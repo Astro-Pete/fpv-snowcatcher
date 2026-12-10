@@ -12,3 +12,5 @@
 !/firmware/streamer/*.bin
 # built apps (scripts/build-macos-app.sh, scripts/build-windows.ps1)
 /dist/
+# NASM fetched by scripts/build-windows.ps1
+/tools/
