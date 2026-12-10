@@ -57,6 +57,8 @@ pub struct Options {
     pub vsync: bool,
     /// Quit after this many seconds of streaming, logging the banks lost (a timed test of the window).
     pub seconds: Option<u64>,
+    /// Decode as usual but never send the picture to the graphics card (a test: is it the drawing?).
+    pub no_video: bool,
 }
 
 struct App {
@@ -82,6 +84,7 @@ struct App {
     /// (`Options::seconds`) when streaming began and the lost-bank count then.
     timed: Option<u64>,
     vsync: bool,
+    no_video: bool,
     timed_from: Option<(Instant, u64, u64)>,
     /// The scan panel is open.
     scan_open: bool,
@@ -119,9 +122,19 @@ pub fn run(o: Options) -> Result<()> {
         },
         desired_maximum_frame_latency: Some(1),
     };
+    // FPV_RENDERER=glow: OpenGL instead of wgpu (a comparison on Windows' graphics drivers)
+    let glow = std::env::var("FPV_RENDERER").is_ok_and(|v| v.eq_ignore_ascii_case("glow"));
     let native = eframe::NativeOptions {
         viewport,
-        renderer: eframe::Renderer::Wgpu,
+        renderer: if glow {
+            eframe::Renderer::Glow
+        } else {
+            eframe::Renderer::Wgpu
+        },
+        glow_options: eframe::egui_glow::GlowConfiguration {
+            vsync: o.vsync,
+            ..Default::default()
+        },
         wgpu_options: wgpu,
         ..Default::default()
     };
@@ -206,6 +219,7 @@ pub fn run(o: Options) -> Result<()> {
                 log_t: Instant::now(),
                 timed: o.seconds,
                 vsync: o.vsync,
+                no_video: o.no_video,
                 timed_from: None,
                 scan_open: false,
                 scan_seen: 0,
@@ -388,6 +402,9 @@ impl App {
         let avg = |a: f32, x: f32| if a == 0.0 { x } else { 0.95 * a + 0.05 * x };
         self.age_ms = avg(self.age_ms, age);
         self.rows_per_upload = avg(self.rows_per_upload, (y1 - y0) as f32);
+        if self.no_video {
+            return;
+        }
         match &mut self.tex {
             Some(t) if !whole => t.set_partial(pos, img, TextureOptions::LINEAR),
             Some(t) => t.set(img, TextureOptions::LINEAR),
@@ -739,8 +756,13 @@ impl eframe::App for App {
             {
                 let s = t0.elapsed().as_secs_f64();
                 log::info!(
-                    "window test: {s:.1} s ({}, vsync {}): {} banks, {} lost ({:.1} a second), {} restarts, DSP load {:.0}%",
-                    std::env::var("WGPU_BACKEND").unwrap_or_default(),
+                    "window test: {s:.1} s ({}{}, vsync {}): {} banks, {} lost ({:.1} a second), {} restarts, DSP load {:.0}%",
+                    if std::env::var("FPV_RENDERER").is_ok_and(|v| v.eq_ignore_ascii_case("glow")) {
+                        "OpenGL".to_string()
+                    } else {
+                        std::env::var("WGPU_BACKEND").unwrap_or_default()
+                    },
+                    if self.no_video { ", no video" } else { "" },
                     self.vsync,
                     st.banks - b0,
                     st.filled - f0,

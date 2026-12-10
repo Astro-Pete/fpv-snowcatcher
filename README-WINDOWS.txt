@@ -54,8 +54,8 @@ must collect its data without pausing. Things that help, best first:
   - Close other heavy programs (browsers with video, games, downloads).
 
 Window test: double-click window-test-windows.cmd (quad on R8, FPV_Snowcatcher closed). It opens the live
-window three times for 30 s each (DirectX 12, DirectX 12 without vsync, Vulkan; each closes by itself) and
-saves window-test-*.log next to the app: send all three.
+window four times for 30 s each (DirectX 12; DirectX 12 with the picture not drawn; OpenGL; Vulkan; each
+closes by itself), prints the data blocks each lost, and saves window-test-*.log next to the app: send all four.
 
 Engine test: double-click engine-test-windows.cmd (quad on R8, FPV_Snowcatcher closed). It runs the live
 engine with no window for 20 s, then the USB link alone for 20 s, and saves engine-test.log and

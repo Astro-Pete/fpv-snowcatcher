@@ -101,6 +101,9 @@ enum Command {
         /// Quit after this many seconds of streaming and log the data blocks lost (a test of the window).
         #[arg(long)]
         seconds: Option<u64>,
+        /// Decode but never send the picture to the graphics card (a test of the drawing's cost).
+        #[arg(long)]
+        no_video: bool,
     },
 }
 
@@ -125,6 +128,7 @@ fn run() -> Result<()> {
         fullscreen: false,
         no_vsync: false,
         seconds: None,
+        no_video: false,
     });
     match command {
         Command::Probe => probe(),
@@ -177,6 +181,7 @@ fn run() -> Result<()> {
             fullscreen,
             no_vsync,
             seconds,
+            no_video,
         } => {
             let c = match channel {
                 Some(ch) => Some(
@@ -190,6 +195,7 @@ fn run() -> Result<()> {
                 fullscreen,
                 vsync: !no_vsync,
                 seconds,
+                no_video,
             })
         }
         Command::TuneTest { from, to, rounds } => tune_test(&from, &to, rounds),
