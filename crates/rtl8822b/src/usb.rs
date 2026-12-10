@@ -27,6 +27,10 @@ pub enum UsbError {
     NotFound,
     #[error("adapter in use by another program ({0})")]
     Busy(String),
+    #[error(
+        "Windows is using its Wi-Fi driver for the adapter: give it the WinUSB driver with Zadig (README-WINDOWS.txt step 3)"
+    )]
+    WrongDriver,
     #[error("USB: {0}")]
     Usb(String),
     #[error("register read 0x{addr:04x} failed: {why}")]
@@ -36,6 +40,17 @@ pub enum UsbError {
 }
 
 pub type Result<T> = std::result::Result<T, UsbError>;
+
+/// Opening or claiming failed. On Windows nusb says "incompatible driver" when the adapter still has Realtek's
+/// Wi-Fi driver rather than WinUSB.
+fn busy<E: std::fmt::Display>(e: E) -> UsbError {
+    let e = e.to_string();
+    if e.contains("incompatible driver") {
+        UsbError::WrongDriver
+    } else {
+        UsbError::Busy(e)
+    }
+}
 
 fn usb<E: std::fmt::Display>(e: E) -> UsbError {
     UsbError::Usb(e.to_string())
@@ -100,13 +115,11 @@ impl Usb {
         };
         let mut info = find(None)?.ok_or(UsbError::NotFound)?;
         let (vid, pid) = (info.vendor_id(), info.product_id());
-        let mut dev = info
-            .open()
-            .wait()
-            .map_err(|e| UsbError::Busy(e.to_string()))?;
+        let mut dev = info.open().wait().map_err(busy)?;
         // devourer resets the adapter before bring-up (claim, reset, re-claim). nusb: a reset device must be dropped
         // and opened again (macOS re-enumerates it), so: reset, then find the same port again and reopen.
-        if std::env::var_os("RTL8822B_NO_RESET").is_none() {
+        // WinUSB cannot reset a device (and the bring-up power-cycles the chip anyway), so not on Windows
+        if !cfg!(windows) && std::env::var_os("RTL8822B_NO_RESET").is_none() {
             let port = (info.bus_id().to_string(), info.port_chain().to_vec());
             match dev.reset().wait() {
                 Err(e) => log::warn!("USB reset failed: {e} (continuing without)"),
@@ -137,7 +150,7 @@ impl Usb {
         let iface = dev
             .detach_and_claim_interface(iface_no)
             .wait()
-            .map_err(|e| UsbError::Busy(e.to_string()))?;
+            .map_err(busy)?;
         // superspeed: from the bulk IN packet size like wifi-sdr's fallback (1024 only at SuperSpeed), the speed
         // the OS reports when it gives one
         let superspeed = match info.speed() {
