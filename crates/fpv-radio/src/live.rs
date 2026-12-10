@@ -21,6 +21,11 @@ use crate::scan::{self, ScanResult};
 
 /// Banks queued between the radio and the DSP (~52 ms at 40 MS/s; normally almost empty).
 const QUEUE_BANKS: usize = 256;
+/// Bulk-IN reads kept queued with the adapter. 256 (16 KiB each: ~12.8 ms of signal at 40 MS/s) is upstream's
+/// default and is plenty on a Mac. Windows can leave the thread that hands the reads back for up to a scheduler
+/// tick (15.6 ms) at a time; with less queued than that, the reads run dry and the chip's ring overruns ("started
+/// ... after due", "stray"). 1024 is ~51 ms of slack (upstream allows up to 4096); it costs 16 MiB, no latency.
+const TRANSFER_DEPTH: usize = if cfg!(windows) { 1024 } else { 256 };
 /// Stream failures allowed within FAIL_WINDOW before streaming stops and waits for the user.
 const FAIL_LIMIT: usize = 8;
 const FAIL_WINDOW: Duration = Duration::from_secs(30);
@@ -280,7 +285,7 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
             dfir: 40,
             ..Default::default()
         },
-        depth: 256,
+        depth: TRANSFER_DEPTH,
         ..Default::default()
     };
     // stream failures over the last FAIL_WINDOW: too many and the USB link cannot carry the stream (port, hub,

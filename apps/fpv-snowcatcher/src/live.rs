@@ -411,7 +411,7 @@ impl App {
                             let (label, fill) = if recording {
                                 ("■ Stop (R)", Color32::from_rgb(170, 30, 30))
                             } else {
-                                ("● Record (R)", Color32::from_rgb(90, 20, 20))
+                                ("⏺ Record (R)", Color32::from_rgb(90, 20, 20))
                             };
                             if ui
                                 .add(egui::Button::new(RichText::new(label).strong()).fill(fill))
@@ -750,21 +750,42 @@ impl eframe::App for App {
             }
 
             if !live && !self.scan_open {
-                let msg = match &st.state {
-                    RadioState::Streaming => "NO SIGNAL".to_string(),
-                    RadioState::Restarting(_) => "RESTARTING".to_string(),
-                    RadioState::Starting(s) => format!("STARTING\n{s}"),
-                    RadioState::Error(e) => format!("NOT RECEIVING\n{e}"),
-                    RadioState::Scanning(p) => format!("SCANNING {:.0}%", p * 100.0),
+                let (head, detail) = match &st.state {
+                    RadioState::Streaming => ("NO SIGNAL".to_string(), String::new()),
+                    RadioState::Restarting(_) => ("RESTARTING".to_string(), String::new()),
+                    RadioState::Starting(s) => ("STARTING".to_string(), s.clone()),
+                    RadioState::Error(e) => ("NOT RECEIVING".to_string(), e.clone()),
+                    RadioState::Scanning(p) => {
+                        (format!("SCANNING {:.0}%", p * 100.0), String::new())
+                    }
                 };
-                let size = (full.height() / 12.0).clamp(18.0, 72.0);
-                p.text(
-                    full.center(),
-                    Align2::CENTER_CENTER,
-                    msg,
-                    FontId::proportional(size),
-                    RED,
-                );
+                // a big heading, and the reason under it in an ordinary size, both kept inside the window
+                let head_size = (full.height() / 12.0).clamp(18.0, 56.0);
+                let detail_size = (full.height() / 40.0).clamp(14.0, 20.0);
+                let wrap = (full.width() * 0.8).min(720.0);
+                let g_head = centred(p, &head, head_size, RED, full.width() * 0.9);
+                let g_detail = (!detail.is_empty()).then(|| {
+                    centred(
+                        p,
+                        &detail,
+                        detail_size,
+                        Color32::from_rgb(255, 215, 210),
+                        wrap,
+                    )
+                });
+                let gap = 10.0;
+                let h = g_head.size().y + g_detail.as_ref().map_or(0.0, |g| gap + g.size().y);
+                let mut y = full.center().y - h / 2.0;
+                draw_shadowed(p, Pos2::new(full.center().x, y), &g_head, RED);
+                y += g_head.size().y + gap;
+                if let Some(g) = g_detail {
+                    draw_shadowed(
+                        p,
+                        Pos2::new(full.center().x, y),
+                        &g,
+                        Color32::from_rgb(255, 215, 210),
+                    );
+                }
             }
 
             // recording: always shown, top right
@@ -773,7 +794,7 @@ impl eframe::App for App {
                 let blink = (r.elapsed().as_millis() / 500) % 2 == 0;
                 let text = format!(
                     "{} REC {}  {}  {}{}",
-                    if blink { "●" } else { " " },
+                    if blink { "⏺" } else { " " },
                     hms(r.elapsed()),
                     gb(s.bytes),
                     self.settings.quality.name(),
@@ -803,15 +824,8 @@ impl eframe::App for App {
                     full.center().x,
                     full.max.y - if self.overlay { 80.0 } else { 30.0 },
                 );
-                let font = FontId::proportional(17.0);
-                p.text(
-                    pos + Vec2::new(1.0, 1.0),
-                    Align2::CENTER_BOTTOM,
-                    msg,
-                    font.clone(),
-                    Color32::BLACK,
-                );
-                p.text(pos, Align2::CENTER_BOTTOM, msg, font, *colour);
+                let g = centred(p, msg, 17.0, *colour, (full.width() * 0.8).min(720.0));
+                draw_shadowed(p, Pos2::new(pos.x, pos.y - g.size().y), &g, *colour);
             }
 
             if self.overlay {
@@ -866,6 +880,29 @@ impl eframe::App for App {
             self.scan_panel(&ctx, &st);
         }
     }
+}
+
+/// Text laid out centred line by line and wrapped to `wrap` points, so long messages stay inside the window.
+fn centred(
+    p: &egui::Painter,
+    text: &str,
+    size: f32,
+    colour: Color32,
+    wrap: f32,
+) -> Arc<egui::Galley> {
+    let mut job =
+        egui::text::LayoutJob::simple(text.to_owned(), FontId::proportional(size), colour, wrap);
+    job.halign = egui::Align::Center;
+    p.layout_job(job)
+}
+
+/// Draws a centred galley with its top centre at `top`, over a soft dark backing and a drop shadow so it reads on
+/// any picture.
+fn draw_shadowed(p: &egui::Painter, top: Pos2, g: &Arc<egui::Galley>, colour: Color32) {
+    let r = g.rect.translate(top.to_vec2()).expand(8.0);
+    p.rect_filled(r, 6.0, Color32::from_black_alpha(140));
+    p.galley_with_override_text_color(top + Vec2::new(1.5, 1.5), g.clone(), Color32::BLACK);
+    p.galley(top, g.clone(), colour);
 }
 
 /// Quitting must always work: if the radio thread is stuck in a USB call (an adapter that keeps dropping off can

@@ -1124,6 +1124,7 @@ dependencies = [
  "crossbeam-channel",
  "directories",
  "eframe",
+ "egui",
  "env_logger",
  "fpv-dsp",
  "fpv-dvr",
