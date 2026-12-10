@@ -56,6 +56,15 @@ enum Command {
         #[arg(long, default_value_t = 40)]
         bw: u32,
     },
+    /// The live engine (radio, demodulator, decoder: as `live` runs it) with no window, for SECONDS: how many
+    /// banks are lost, without the window's drawing (compare with the live log and the USB test).
+    EngineTest {
+        /// Channel, e.g. R8.
+        #[arg(default_value = "R8")]
+        channel: String,
+        #[arg(long, default_value_t = 20)]
+        seconds: u64,
+    },
     /// Record raw IQ with the Rust driver and streamer (40 MS/s, path A) to OUT.cs16 + OUT.json.
     Record {
         /// The transmitter's frequency in MHz, e.g. 5917 for R8.
@@ -179,7 +188,75 @@ fn run() -> Result<()> {
         }
         Command::TuneTest { from, to, rounds } => tune_test(&from, &to, rounds),
         Command::Scan => scan_cmd(),
+        Command::EngineTest { channel, seconds } => engine_test(&channel, seconds),
     }
+}
+
+fn engine_test(channel: &str, seconds: u64) -> Result<()> {
+    use fpv_radio::{Live, LiveConfig, RadioState};
+    use std::time::{Duration, Instant};
+    let ch = Channel::parse(channel).ok_or_else(|| anyhow::anyhow!("unknown channel {channel}"))?;
+    // the same work as the live window gives it: field pictures and rows, both taken and thrown away
+    let mut live = Live::start(
+        LiveConfig {
+            tx_mhz: u32::from(ch.mhz()),
+            gain_db: 30,
+            decoder: fpv_dsp::decoder::DecoderOpts {
+                repair: true,
+                smooth_lines: true,
+                ..Default::default()
+            },
+            frontend: fpv_dsp::frontend::FrontEndOpts {
+                channel_filter: true,
+            },
+            on_lines: Some(std::sync::Arc::new(|_: &fpv_dsp::decoder::Lines| {})),
+        },
+        std::sync::Arc::new(|_: &fpv_dsp::decoder::Frame| {}),
+    );
+    let t0 = Instant::now();
+    while live.status().state != RadioState::Streaming {
+        anyhow::ensure!(
+            t0.elapsed() < Duration::from_secs(15),
+            "no stream: {:?}",
+            live.status().state
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let start = live.status();
+    let t = Instant::now();
+    let mut next = Duration::from_secs(5);
+    let line = |st: &fpv_radio::LiveStatus| {
+        format!(
+            "lock {:.2} colour {}, {:.1} dBFS | banks {} filled {} queue {} restarts {} | DSP load {:.0}%",
+            st.decoder.lock_recent,
+            st.decoder.colour,
+            st.power_dbfs,
+            st.banks,
+            st.filled,
+            st.queue_drops,
+            st.restarts,
+            st.dsp_load * 100.0
+        )
+    };
+    while t.elapsed() < Duration::from_secs(seconds) {
+        std::thread::sleep(Duration::from_millis(50));
+        if t.elapsed() >= next {
+            log::info!("engine test: {}", line(&live.status()));
+            next += Duration::from_secs(5);
+        }
+    }
+    let end = live.status();
+    let secs = t.elapsed().as_secs_f64();
+    log::info!(
+        "engine test: {secs:.1} s, no window: {} banks, {} lost ({:.1} a second), {} restarts | {}",
+        end.banks - start.banks,
+        end.filled - start.filled,
+        (end.filled - start.filled) as f64 / secs,
+        end.restarts - start.restarts,
+        line(&end)
+    );
+    live.stop();
+    Ok(())
 }
 
 fn scan_cmd() -> Result<()> {

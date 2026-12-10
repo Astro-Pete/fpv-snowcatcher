@@ -53,6 +53,10 @@ must collect its data without pausing. Things that help, best first:
     front port, hub or extension lead; or try a powered USB 3 hub.
   - Close other heavy programs (browsers with video, games, downloads).
 
+Engine test: double-click engine-test-windows.cmd (quad on R8, FPV_Snowcatcher closed). It runs the live
+engine with no window for 20 s, then the USB link alone for 20 s, and saves engine-test.log and
+usb-test-direct.log next to the app: send both.
+
 USB test: double-click usb-test-windows.cmd (quad on R8, FPV_Snowcatcher closed).
 It streams twice for 20 s (direct WinUSB reads, then the old way) with no window, and
 saves usb-test-direct.log and usb-test-nusb.log next to the app: send both.

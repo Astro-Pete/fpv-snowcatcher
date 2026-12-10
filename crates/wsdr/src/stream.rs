@@ -108,8 +108,8 @@ pub struct StreamCfg {
     pub pkt_timeout_ms: u64,
     /// The onboard program skips a bank it would start too late for.
     pub skip_late: bool,
-    /// Banks that may be dropped within 64 before a run is called broken and ends (upstream: 4). A host pause
-    /// of P ms costs about P / 0.41 banks at 40 MS/s, so 4 covers pauses up to ~1.6 ms.
+    /// Banks that may be dropped within the last 64 before a run is called broken and ends (upstream: 4, as a
+    /// chain). A host pause of P ms costs about P / 0.205 banks at 40 MS/s.
     pub max_drop_burst: u32,
 }
 
@@ -379,21 +379,30 @@ fn chip_state(r: &Reg) -> String {
     go().unwrap_or_else(|e| format!("; state unreadable: {e}"))
 }
 
+/// The window `StreamCfg::max_drop_burst` counts drops in.
+const DROP_WINDOW: u32 = 64;
+
 struct Drops {
-    burst: u32,
-    last: u32,
+    /// The banks dropped within the last DROP_WINDOW.
+    recent: std::collections::VecDeque<u32>,
     limit: u32,
 }
 
 impl Drops {
-    /// A bank dropped mid-run; false when more than `limit` fall within 64 banks (not an occasional pause).
+    /// A bank dropped mid-run; false when more than `limit` of the last 64 banks were dropped (not an occasional
+    /// pause). Counted in a window, not as a chain: drops ~20 a second on a busy Windows PC came close enough
+    /// together that a chain of them (each within 64 banks of the one before) once reached 32 and ended a
+    /// healthy run, a restart the picture did not need.
     fn mid(&mut self, st: &mut StreamStats, s: u32, why: &str) -> bool {
-        if s.wrapping_sub(self.last) > 64 {
-            self.burst = 0;
+        while self
+            .recent
+            .front()
+            .is_some_and(|&f| s.wrapping_sub(f) >= DROP_WINDOW)
+        {
+            self.recent.pop_front();
         }
-        self.last = s;
-        self.burst += 1;
-        if self.burst > self.limit {
+        self.recent.push_back(s);
+        if self.recent.len() as u32 > self.limit {
             return false;
         }
         st.mid_drops += 1;
@@ -611,8 +620,7 @@ fn stream_loop(
     };
 
     let mut drops = Drops {
-        burst: 0,
-        last: 0,
+        recent: std::collections::VecDeque::new(),
         limit: cfg.max_drop_burst,
     };
     let mut odd_k = 0u32;
@@ -793,7 +801,7 @@ fn stream_loop(
                     if ts_skipped.wrapping_sub(st.skipped) != jump || jump > 100_000 {
                         return Err(format!("trailer seq {ts_seq} != {seq}"));
                     }
-                    drops.burst = 0;
+                    drops.recent.clear();
                     st.mid_drops += jump;
                     st.skipped += jump;
                     if st.skipped <= 8 || st.skipped % 500 < jump {

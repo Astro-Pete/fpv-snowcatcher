@@ -235,11 +235,26 @@ impl Drop for Live {
 fn realtime_thread(radio: bool) {
     use windows_sys::Win32::Media::timeBeginPeriod;
     use windows_sys::Win32::System::Threading::{
-        AvSetMmThreadCharacteristicsW, GetCurrentThread, SetThreadPriority,
-        THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_NORMAL,
+        AvSetMmThreadCharacteristicsW, GetCurrentProcess, GetCurrentThread,
+        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
+        SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
     };
     unsafe {
         timeBeginPeriod(1);
+        // Windows 11 may run a process it judges in the background on slower clocks ("efficiency mode", EcoQoS):
+        // this one has deadlines, so opt out (ControlMask set, StateMask clear: never throttled).
+        let off = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: 0,
+        };
+        SetProcessInformation(
+            GetCurrentProcess(),
+            ProcessPowerThrottling,
+            (&raw const off).cast(),
+            size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        );
         // PlayRX: the radio thread in Windows' "Pro Audio" multimedia class (MMCSS), which schedules it ahead of
         // ordinary threads while still leaving the rest of the machine its share.
         if radio {
@@ -251,12 +266,9 @@ fn realtime_thread(radio: bool) {
             }
             log::warn!("radio thread: MMCSS not available, using above-normal priority");
         }
-        let p = if radio {
-            THREAD_PRIORITY_ABOVE_NORMAL
-        } else {
-            THREAD_PRIORITY_NORMAL
-        };
-        if SetThreadPriority(GetCurrentThread(), p) == 0 {
+        // the demodulator and decoder above normal too (PlayRX raises them to highest): they must keep up, and an
+        // ordinary program busy on the same cores should not hold them up
+        if SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) == 0 {
             log::warn!(
                 "could not raise the {} thread's priority",
                 if radio { "radio" } else { "DSP" }
