@@ -46,6 +46,32 @@ const BANK_SEND5: i32 = 825;
 const MAX_STRAYS: u32 = 256;
 const BULK_IN: u8 = 0x84;
 
+fn word(bank: &[u8], i: usize) -> u64 {
+    u64::from_le_bytes(bank[8 * i..8 * i + 8].try_into().unwrap())
+}
+
+/// Puts back `n` samples from word `at` on that the chip's CPU wrote a descriptor over (a stale window: the packet
+/// before left the chip after the CPU had moved on, which a host slow to collect causes; ~40 % of banks on some
+/// Windows PCs). Left in, each is a burst of random phase, a bright dash in the picture. I and Q are interpolated
+/// in a straight line between the samples either side (n samples at 40 MS/s: 75 ns), the other bits kept.
+fn mend_window(bank: &mut [u8], at: usize, n: usize) {
+    let a = word(bank, at - 1);
+    let b = word(bank, at + n);
+    let (ai, aq, bi, bq) = (
+        crate::la_i(a),
+        crate::la_q(a),
+        crate::la_i(b),
+        crate::la_q(b),
+    );
+    for j in 1..=n {
+        let t = |x: i32, y: i32| x + (y - x) * j as i32 / (n as i32 + 1);
+        let (i, q) = (t(ai, bi), t(aq, bq));
+        let w = (a & !0xFF_FFFF) | (i as u64 & 0xFFF) | ((q as u64 & 0xFFF) << 12);
+        let p = 8 * (at + j - 1);
+        bank[p..p + 8].copy_from_slice(&w.to_le_bytes());
+    }
+}
+
 fn chunk_off(k: usize) -> usize {
     PREFIX + k * CHUNK
 }
@@ -126,6 +152,8 @@ pub struct StreamStats {
     pub banks: u64,
     pub strays: u32,
     pub stale: u32,
+    /// Stale windows put back (`mend_window`).
+    pub repaired: u32,
     pub start_retries: u32,
     pub start_late_skips: u32,
     pub mid_drops: u32,
@@ -817,9 +845,19 @@ fn stream_loop(
         // the CPU-written windows (descriptors, the sentinel in the last sample) must have been overwritten
         if seen[b] {
             for k in 0..4 {
-                bi.stale |= bank[chunk_off(k) - 24..chunk_off(k) - 12] == data_desc[..12];
+                if bank[chunk_off(k) - 24..chunk_off(k) - 12] == data_desc[..12] {
+                    bi.stale = true;
+                    st.repaired += 1;
+                    mend_window(&mut bank, (chunk_off(k) - 24) / 8, 3);
+                }
             }
-            bi.stale |= bank[BANK_BYTES - 8..] == SENTINEL;
+            if bank[BANK_BYTES - 8..] == SENTINEL {
+                bi.stale = true;
+                st.repaired += 1;
+                let n = BANK_BYTES / 8;
+                let w = word(&bank, n - 2);
+                bank[BANK_BYTES - 8..].copy_from_slice(&w.to_le_bytes());
+            }
         }
         seen[b] = true;
         st.banks += 1;
@@ -836,6 +874,25 @@ fn stream_loop(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mend_window_interpolates_iq() {
+        let mut bank = vec![0u8; 64];
+        let pack =
+            |i: i32, q: i32, hi: u64| (hi << 24) | (i as u64 & 0xFFF) | ((q as u64 & 0xFFF) << 12);
+        bank[8..16].copy_from_slice(&pack(-100, 40, 0x5A).to_le_bytes());
+        bank[16..40].copy_from_slice(&[0xA8; 24]); // a descriptor over 3 samples
+        bank[40..48].copy_from_slice(&pack(300, -360, 0x11).to_le_bytes());
+        super::mend_window(&mut bank, 2, 3);
+        let got: Vec<(i32, i32)> = (2..5)
+            .map(|k| {
+                let w = super::word(&bank, k);
+                (crate::la_i(w), crate::la_q(w))
+            })
+            .collect();
+        assert_eq!(got, vec![(0, -60), (100, -160), (200, -260)]);
+        assert_eq!(super::word(&bank, 2) >> 24, 0x5A);
+    }
+
     use super::*;
 
     #[test]
