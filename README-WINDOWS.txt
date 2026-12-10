@@ -32,5 +32,9 @@ Keys: R record, S scan, A auto tune, F full screen, H hide controls,
 Up/Down channel, Left/Right band, Q quit.
 Recordings go to Videos\FPV DVR unless you choose another folder.
 
-If something goes wrong, send the text in the black window, or the log:
-  %LOCALAPPDATA%\FPV_Snowcatcher\data\fpv-snowcatcher.log
+If something goes wrong, send the log file. It is written next to the app:
+  dist\FPV_Snowcatcher\fpv-snowcatcher.log
+(it starts afresh each time the app runs, so copy it before starting the app again).
+
+If the adapter keeps making the Windows "device connected" sound, or the PC gets
+sluggish: unplug the adapter. That stops it at once; no reboot is needed.

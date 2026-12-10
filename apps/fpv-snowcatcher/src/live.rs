@@ -631,6 +631,10 @@ impl eframe::App for App {
         }
         if q {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            arm_exit_watchdog();
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            arm_exit_watchdog(); // the window's close button
         }
         self.upload(ctx);
 
@@ -855,6 +859,22 @@ impl eframe::App for App {
             self.scan_panel(&ctx, &st);
         }
     }
+}
+
+/// Quitting must always work: if the radio thread is stuck in a USB call (an adapter that keeps dropping off can
+/// make each one wait for its timeout), end the program anyway 3 s after the window was asked to close.
+fn arm_exit_watchdog() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    if ARMED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(3));
+        log::warn!("the radio did not stop within 3 s of closing: ending the program");
+        log::logger().flush();
+        std::process::exit(0);
+    });
 }
 
 impl Drop for App {

@@ -206,20 +206,20 @@ impl Drop for Live {
 }
 
 /// Windows: 1 ms timer resolution (sleeps and USB waits otherwise round up to ~15.6 ms) and a higher thread
-/// priority, as PlayRX does, so the USB reads keep up with the chip at 40 MS/s. The radio thread, which only waits
-/// on USB, goes highest; the DSP thread one step above normal so the desktop never stalls behind it.
+/// priority, so the USB reads keep up with the chip at 40 MS/s. Only the radio thread, which mostly waits on USB,
+/// goes one step above normal; nothing goes higher, so the desktop can never stall behind the app.
 #[cfg(windows)]
 fn realtime_thread(radio: bool) {
     use windows_sys::Win32::Media::timeBeginPeriod;
     use windows_sys::Win32::System::Threading::{
-        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST,
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_NORMAL,
     };
     unsafe {
         timeBeginPeriod(1);
         let p = if radio {
-            THREAD_PRIORITY_HIGHEST
-        } else {
             THREAD_PRIORITY_ABOVE_NORMAL
+        } else {
+            THREAD_PRIORITY_NORMAL
         };
         if SetThreadPriority(GetCurrentThread(), p) == 0 {
             log::warn!(
@@ -297,7 +297,11 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
         if !dev.chip.usb.superspeed {
             set_state(
                 shared,
-                RadioState::Error("the adapter is on USB 2: plug it into a USB 3 port".into()),
+                RadioState::Error(
+                    "the adapter is on USB 2 and did not switch to USB 3: unplug it, plug it back into a USB 3 port \
+                     and start the app again"
+                        .into(),
+                ),
             );
             drop(dev);
             pause(shared, Duration::from_secs(2));

@@ -338,23 +338,53 @@ fn tune_test(from: &str, to: &str, rounds: u32) -> Result<()> {
     Ok(())
 }
 
-/// Logs to the terminal, or (started from Finder / Explorer, no terminal) to a file the user can send:
-/// `~/Library/Application Support/FPV_Snowcatcher/fpv-snowcatcher.log` on a Mac,
-/// `%LOCALAPPDATA%\FPV_Snowcatcher\data\fpv-snowcatcher.log` on Windows. The file starts afresh each run.
+/// Logs to a file the user can send, and to the terminal too when there is one. The file is
+/// `fpv-snowcatcher.log` next to the program (on Windows: in `dist\FPV_Snowcatcher\`), or, where that folder
+/// cannot be written (inside a Mac app bundle), `~/Library/Application Support/FPV_Snowcatcher/` /
+/// `%LOCALAPPDATA%\FPV_Snowcatcher\data\`. It starts afresh each run.
 fn init_log() {
-    use std::io::IsTerminal;
+    use std::io::{IsTerminal, Write};
+    struct Tee {
+        file: std::fs::File,
+        term: bool,
+    }
+    impl Write for Tee {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            if self.term {
+                let _ = std::io::stderr().write_all(b);
+            }
+            self.file.write_all(b)?;
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.file.flush()
+        }
+    }
     let mut b = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
     b.format_timestamp_millis();
-    if !std::io::stderr().is_terminal()
-        && let Some(d) = directories::ProjectDirs::from("", "", "FPV_Snowcatcher")
-    {
-        let dir = d.data_local_dir();
-        let _ = std::fs::create_dir_all(dir);
-        if let Ok(f) = std::fs::File::create(dir.join("fpv-snowcatcher.log")) {
-            b.target(env_logger::Target::Pipe(Box::new(f)));
+    let beside_exe = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.to_path_buf()))
+        .filter(|d| !d.ends_with("Contents/MacOS"));
+    let app_data = directories::ProjectDirs::from("", "", "FPV_Snowcatcher")
+        .map(|d| d.data_local_dir().to_path_buf());
+    let mut path = None;
+    for dir in [beside_exe, app_data].into_iter().flatten() {
+        let _ = std::fs::create_dir_all(&dir);
+        let p = dir.join("fpv-snowcatcher.log");
+        if let Ok(file) = std::fs::File::create(&p) {
+            b.target(env_logger::Target::Pipe(Box::new(Tee {
+                file,
+                term: std::io::stderr().is_terminal(),
+            })));
+            path = Some(p);
+            break;
         }
     }
     b.init();
+    if let Some(p) = path {
+        log::info!("log file: {}", p.display());
+    }
     log::info!(
         "FPV_Snowcatcher {} ({})",
         env!("CARGO_PKG_VERSION"),

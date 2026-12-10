@@ -113,34 +113,32 @@ impl Usb {
     /// Realtek's own driver, or this, moves it): it drops off the bus and comes back as a USB 3 device, which is
     /// then opened. `RTL8822B_NO_USB3_SWITCH` turns that off.
     pub fn open(want: Option<(u16, u16)>) -> Result<Self> {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        // asked at most twice a run (plain, then forced): on a port without USB 3 lines it would bounce for ever
-        static ASKED: AtomicU32 = AtomicU32::new(0);
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // Asked once a run, never forced on Windows: on a link that cannot hold USB 3 (port, cable, hub, power)
+        // the chip keeps dropping off and coming back, and on Windows every return reloads the driver, which can
+        // make the whole PC sluggish. Forcing is only for a Mac right after a replug (as PlayRX does).
+        static ASKED: AtomicBool = AtomicBool::new(false);
         let u = Self::open_once(want)?;
-        if u.superspeed || std::env::var_os("RTL8822B_NO_USB3_SWITCH").is_some() {
+        if u.superspeed
+            || std::env::var_os("RTL8822B_NO_USB3_SWITCH").is_some()
+            || ASKED.swap(true, Ordering::Relaxed)
+        {
             return Ok(u);
         }
-        let n = ASKED.fetch_add(1, Ordering::Relaxed);
-        if n >= 2 {
-            return Ok(u);
-        }
-        let r = u.request_usb3(n == 1);
+        let mut r = u.request_usb3(false);
         log::info!("usb: on USB 2, asked to switch to USB 3: {r:?}");
-        let r = if r == Usb3Switch::AlreadyTried {
-            ASKED.store(2, Ordering::Relaxed);
-            let r = u.request_usb3(true);
+        if r == Usb3Switch::AlreadyTried && cfg!(target_os = "macos") {
+            r = u.request_usb3(true);
             log::info!("usb: switch to USB 3 (forced): {r:?}");
-            r
-        } else {
-            r
-        };
+        }
         if r != Usb3Switch::Requested {
             return Ok(u);
         }
         drop(u);
-        // it comes back on a new port number; some controllers take well over 4 s (PlayRX waits up to 12 s)
+        // It drops off the bus and comes back on a new port number. Windows also loads the driver again, and
+        // opening it too early can catch it half way, so wait as PlayRX does: at least 2 s, up to 12 s.
         let t0 = std::time::Instant::now();
-        std::thread::sleep(Duration::from_millis(1500));
+        std::thread::sleep(Duration::from_secs(2));
         loop {
             match Self::open_once(want) {
                 Ok(u) => {
