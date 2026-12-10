@@ -82,6 +82,9 @@ pub struct StreamCfg {
     pub pkt_timeout_ms: u64,
     /// The onboard program skips a bank it would start too late for.
     pub skip_late: bool,
+    /// Banks that may be dropped within 64 before a run is called broken and ends (upstream: 4). A host pause
+    /// of P ms costs about P / 0.41 banks at 40 MS/s, so 4 covers pauses up to ~1.6 ms.
+    pub max_drop_burst: u32,
 }
 
 impl Default for StreamCfg {
@@ -92,6 +95,7 @@ impl Default for StreamCfg {
             guard_us: 20,
             pkt_timeout_ms: 200,
             skip_late: true,
+            max_drop_burst: 4,
         }
     }
 }
@@ -292,17 +296,18 @@ fn chip_state(r: &Reg) -> String {
 struct Drops {
     burst: u32,
     last: u32,
+    limit: u32,
 }
 
 impl Drops {
-    /// A bank dropped mid-run; false when more than 4 fall within 64 banks (not an occasional pause).
+    /// A bank dropped mid-run; false when more than `limit` fall within 64 banks (not an occasional pause).
     fn mid(&mut self, st: &mut StreamStats, s: u32, why: &str) -> bool {
         if s.wrapping_sub(self.last) > 64 {
             self.burst = 0;
         }
         self.last = s;
         self.burst += 1;
-        if self.burst > 4 {
+        if self.burst > self.limit {
             return false;
         }
         st.mid_drops += 1;
@@ -518,7 +523,11 @@ fn stream_loop(
         }
     };
 
-    let mut drops = Drops { burst: 0, last: 0 };
+    let mut drops = Drops {
+        burst: 0,
+        last: 0,
+        limit: cfg.max_drop_burst,
+    };
     let mut odd_k = 0u32;
     let mut seq: u32 = 0;
     loop {

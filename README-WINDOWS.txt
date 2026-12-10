@@ -43,3 +43,12 @@ If something goes wrong, send the log file. It is written next to the app:
 
 If the adapter keeps making the Windows "device connected" sound, or the PC gets
 sluggish: unplug the adapter. That stops it at once; no reboot is needed.
+
+If the picture breaks up or the log shows many "stray" or "dropped" lines:
+the adapter sends 320 MB/s and has under half a millisecond of buffer, so Windows
+must collect its data without pausing. Things that help, best first:
+  - Power plan: Settings > System > Power > Power mode > "Best performance"
+    (on a mini PC this stops the CPU sleeping deeply between USB transfers).
+  - Plug the adapter straight into a USB 3 port on the back of the PC, not a
+    front port, hub or extension lead; or try a powered USB 3 hub.
+  - Close other heavy programs (browsers with video, games, downloads).

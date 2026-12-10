@@ -25,6 +25,10 @@ const QUEUE_BANKS: usize = 256;
 /// default and is plenty on a Mac. Windows can leave the thread that hands the reads back for up to a scheduler
 /// tick (15.6 ms) at a time; with less queued than that, the reads run dry and the chip's ring overruns ("started
 /// ... after due", "stray"). 1024 is ~51 ms of slack (upstream allows up to 4096); it costs 16 MiB, no latency.
+/// Banks a run may lose within 64 (~26 ms) and go on. Windows' USB stack pauses for 1-3 ms now and then (deferred
+/// procedure calls on a core waking from sleep), each costing 3-7 banks; upstream's 4 then ends the run, and the
+/// restart costs far more picture than the banks. 32 rides out pauses up to ~13 ms; a lost link still times out.
+const MAX_DROP_BURST: u32 = if cfg!(windows) { 32 } else { 4 };
 const TRANSFER_DEPTH: usize = if cfg!(windows) { 1024 } else { 256 };
 /// Stream failures allowed within FAIL_WINDOW before streaming stops and waits for the user.
 const FAIL_LIMIT: usize = 8;
@@ -286,6 +290,7 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
             ..Default::default()
         },
         depth: TRANSFER_DEPTH,
+        max_drop_burst: MAX_DROP_BURST,
         ..Default::default()
     };
     // stream failures over the last FAIL_WINDOW: too many and the USB link cannot carry the stream (port, hub,
