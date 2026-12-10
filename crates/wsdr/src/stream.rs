@@ -141,10 +141,12 @@ pub struct StreamStats {
     pub wedged: bool,
 }
 
-/// Bulk-IN reader: a queue of transfers completed in submission order, one transfer = one C2H packet.
-struct Reader {
-    ep: Endpoint<Bulk, In>,
-    head: Option<Completion>,
+/// Bulk-IN reader: a queue of transfers completed in submission order, one transfer = one C2H packet. On Windows
+/// the reads go straight to WinUSB (`winusb.rs`) unless `FPV_USB_READER=nusb`.
+enum Reader {
+    Nusb(NusbReader),
+    #[cfg(windows)]
+    Win(crate::winusb::WinReader),
 }
 
 impl Reader {
@@ -153,9 +155,70 @@ impl Reader {
             .interface()
             .endpoint::<Bulk, In>(BULK_IN)
             .map_err(|e| Error::Usb(format!("bulk IN: {e}")))?;
-        Ok(Reader { ep, head: None })
+        #[cfg(windows)]
+        if std::env::var("FPV_USB_READER").as_deref() != Ok("nusb") {
+            let h = usb.interface().winusb_handle();
+            return Ok(Reader::Win(crate::winusb::WinReader::new(h, ep, FULL)));
+        }
+        Ok(Reader::Nusb(NusbReader { ep, head: None }))
     }
 
+    fn start(&mut self, depth: usize) {
+        match self {
+            Reader::Nusb(r) => r.start(depth),
+            #[cfg(windows)]
+            Reader::Win(r) => r.start(depth),
+        }
+    }
+
+    fn next(&mut self, timeout: Duration) -> bool {
+        match self {
+            Reader::Nusb(r) => r.next(timeout),
+            #[cfg(windows)]
+            Reader::Win(r) => r.next(timeout),
+        }
+    }
+
+    fn head(&self) -> (&[u8], bool) {
+        match self {
+            Reader::Nusb(r) => r.head(),
+            #[cfg(windows)]
+            Reader::Win(r) => r.head(),
+        }
+    }
+
+    fn release(&mut self) {
+        match self {
+            Reader::Nusb(r) => r.release(),
+            #[cfg(windows)]
+            Reader::Win(r) => r.release(),
+        }
+    }
+
+    fn drain(&mut self, ms: u64) {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {
+            if self.next(Duration::from_millis(1)) {
+                self.release();
+            }
+        }
+    }
+
+    fn stop(&mut self) {
+        match self {
+            Reader::Nusb(r) => r.stop(),
+            #[cfg(windows)]
+            Reader::Win(r) => r.stop(),
+        }
+    }
+}
+
+struct NusbReader {
+    ep: Endpoint<Bulk, In>,
+    head: Option<Completion>,
+}
+
+impl NusbReader {
     fn start(&mut self, depth: usize) {
         for _ in 0..depth {
             self.ep.submit(Buffer::new(FULL));
@@ -185,15 +248,6 @@ impl Reader {
             b.clear();
             b.set_requested_len(FULL);
             self.ep.submit(b);
-        }
-    }
-
-    fn drain(&mut self, ms: u64) {
-        let end = Instant::now() + Duration::from_millis(ms);
-        while Instant::now() < end {
-            if self.next(Duration::from_millis(1)) {
-                self.release();
-            }
         }
     }
 

@@ -54,5 +54,5 @@ must collect its data without pausing. Things that help, best first:
   - Close other heavy programs (browsers with video, games, downloads).
 
 USB test: double-click usb-test-windows.cmd (quad on R8, FPV_Snowcatcher closed).
-It streams for 20 s with no window and nothing saved, then prints a "stream:"
-line with the strays and dropped blocks. Few or none means the USB link is fine.
+It streams twice for 20 s (direct WinUSB reads, then the old way) with no window, and
+saves usb-test-direct.log and usb-test-nusb.log next to the app: send both.

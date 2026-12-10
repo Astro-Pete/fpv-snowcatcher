@@ -10,7 +10,7 @@ members = [
     "tools/replay",
     "tools/sim",
 ]
-exclude = ["upstream"]
+exclude = ["upstream", "third_party"]
 
 [workspace.package]
 version = "0.1.0"
@@ -45,3 +45,7 @@ lto = "thin"
 
 [profile.dev.package."*"]
 opt-level = 2        # dependencies fast even in debug builds
+
+# nusb 0.2.9 with one accessor added (third_party/nusb/README.patch.md): the WinUSB interface handle on Windows
+[patch.crates-io]
+nusb = { path = "third_party/nusb" }

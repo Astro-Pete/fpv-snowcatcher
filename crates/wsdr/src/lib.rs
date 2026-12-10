@@ -14,6 +14,8 @@ pub mod cpu;
 pub mod la;
 pub mod reg;
 pub mod stream;
+#[cfg(windows)]
+mod winusb;
 
 pub use la::{LaRingCfg, la_i, la_q};
 pub use stream::{BANK_BYTES, BANK_SAMPLES, BankInfo, StreamCfg, StreamStats};
