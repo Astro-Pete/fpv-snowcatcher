@@ -83,7 +83,20 @@ enum Command {
     },
 }
 
-fn main() -> Result<()> {
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("error: {e:#}");
+        log::error!("{e:#}");
+        // double-clicked on Windows: the console closes with the program, so keep the message on screen
+        if cfg!(windows) {
+            eprintln!("\nPress Enter to close.");
+            let _ = std::io::stdin().read_line(&mut String::new());
+        }
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
     init_log();
     let command = Cli::parse().command.unwrap_or(Command::Live {
         channel: None,

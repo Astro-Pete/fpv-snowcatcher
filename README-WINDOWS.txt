@@ -1,0 +1,36 @@
+FPV_Snowcatcher on Windows 10 / 11
+==================================
+
+1. Unzip this folder somewhere simple, e.g. C:\fpv-snowcatcher
+
+2. Install (once):
+   - Rust: https://rustup.rs  (run rustup-init.exe, accept the defaults)
+   - Microsoft C++ Build Tools: https://visualstudio.microsoft.com/visual-cpp-build-tools/
+     In the installer tick "Desktop development with C++".
+   Restart the PC (or at least sign out and in) so Windows finds them.
+
+3. Give the adapter the WinUSB driver (once):
+   - Plug the adapter into a USB 3 port (blue port, or marked SS).
+   - Run Zadig: https://zadig.akeo.ie
+   - Options > List All Devices, pick the 802.11ac adapter (USB ID 2357 0138),
+     choose WinUSB as the target driver, click Replace Driver.
+   - Note: while it has WinUSB the adapter no longer works as Wi-Fi on this PC.
+     To undo: Device Manager > the device > Uninstall device (tick delete driver), replug.
+
+4. Build: double-click  build-windows.cmd  in this folder.
+   A black window opens and shows the build. The first build takes several minutes.
+   It ends with "Built." and opens the folder with the app, or "BUILD FAILED".
+   The window stays open until you press a key, so you can read (or copy) the messages.
+   (Double-clicking scripts\build-windows.ps1 does nothing useful: Windows only opens it in Notepad.)
+
+5. Run: double-click  dist\FPV_Snowcatcher\fpv-snowcatcher.exe
+   A console window opens beside the app; that is expected for now.
+   If the app cannot start (no adapter, wrong driver, USB 2 ...) the console
+   shows why and waits for Enter.
+
+Keys: R record, S scan, A auto tune, F full screen, H hide controls,
+Up/Down channel, Left/Right band, Q quit.
+Recordings go to Videos\FPV DVR unless you choose another folder.
+
+If something goes wrong, send the text in the black window, or the log:
+  %LOCALAPPDATA%\FPV_Snowcatcher\data\fpv-snowcatcher.log

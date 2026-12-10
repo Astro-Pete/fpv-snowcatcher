@@ -9,7 +9,7 @@
 #      Options > List All Devices, pick the 802.11ac adapter (USB ID 2357 0138), choose WinUSB, Replace Driver.
 #      (It then stops working as a Wi-Fi adapter on that PC; reinstall its driver in Device Manager to undo.)
 #
-# Then in PowerShell, in the project folder:
+# Then double-click build-windows.cmd in the project folder (it runs this script), or in PowerShell:
 #   powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
 # and run:  dist\FPV_Snowcatcher\fpv-snowcatcher.exe   (or double-click it)
 
