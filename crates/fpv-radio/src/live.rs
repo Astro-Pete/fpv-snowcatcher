@@ -74,6 +74,8 @@ pub struct LiveStatus {
     /// Banks the stream itself dropped or the chip skipped, over the current run.
     pub stream_drops: u64,
     pub restarts: u32,
+    /// The DSP thread's time per second of signal over the last second (1.0 = only just keeping up).
+    pub dsp_load: f32,
     /// Mean power of the last second, dBFS.
     pub power_dbfs: f32,
     pub decoder: DecoderStats,
@@ -91,6 +93,7 @@ impl LiveStatus {
             offset_hz: 0.0,
             carrier_found: false,
             banks: 0,
+            dsp_load: 0.0,
             queue_drops: 0,
             stream_drops: 0,
             restarts: 0,
@@ -145,14 +148,20 @@ impl Live {
             let (shared, cfg) = (shared.clone(), cfg.clone());
             std::thread::Builder::new()
                 .name("fpv-radio".into())
-                .spawn(move || radio_thread(&shared, cfg, &tx, &pool_rx))
+                .spawn(move || {
+                    realtime_thread(true);
+                    radio_thread(&shared, cfg, &tx, &pool_rx)
+                })
                 .expect("radio thread")
         };
         let dsp = {
             let shared = shared.clone();
             std::thread::Builder::new()
                 .name("fpv-dsp".into())
-                .spawn(move || dsp_thread(&shared, cfg, &rx, &pool_tx, on_frame))
+                .spawn(move || {
+                    realtime_thread(false);
+                    dsp_thread(&shared, cfg, &rx, &pool_tx, on_frame)
+                })
                 .expect("dsp thread")
         };
         Live {
@@ -195,6 +204,34 @@ impl Drop for Live {
         self.stop();
     }
 }
+
+/// Windows: 1 ms timer resolution (sleeps and USB waits otherwise round up to ~15.6 ms) and a higher thread
+/// priority, as PlayRX does, so the USB reads keep up with the chip at 40 MS/s. The radio thread, which only waits
+/// on USB, goes highest; the DSP thread one step above normal so the desktop never stalls behind it.
+#[cfg(windows)]
+fn realtime_thread(radio: bool) {
+    use windows_sys::Win32::Media::timeBeginPeriod;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST,
+    };
+    unsafe {
+        timeBeginPeriod(1);
+        let p = if radio {
+            THREAD_PRIORITY_HIGHEST
+        } else {
+            THREAD_PRIORITY_ABOVE_NORMAL
+        };
+        if SetThreadPriority(GetCurrentThread(), p) == 0 {
+            log::warn!(
+                "could not raise the {} thread's priority",
+                if radio { "radio" } else { "DSP" }
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn realtime_thread(_radio: bool) {}
 
 fn set_state(shared: &Shared, s: RadioState) {
     shared.status.lock().unwrap().state = s;
@@ -476,6 +513,7 @@ fn dsp_thread(
     let (mut e2, mut n_e2) = (0f64, 0u64);
     let mut t_report = Instant::now();
     let (mut found, mut t_rescan) = (false, Instant::now());
+    let (mut busy, mut n_banks) = (Duration::ZERO, 0u64);
     loop {
         let msg = match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(m) => m,
@@ -499,6 +537,7 @@ fn dsp_thread(
                 scan.clear();
             }
             Msg::Bank(b) => {
+                let t_bank = Instant::now();
                 for (s, w) in iq.iter_mut().zip(b.as_chunks::<8>().0) {
                     let w = u64::from_le_bytes(*w);
                     *s = Cf32::new(la_i(w) as f32, la_q(w) as f32);
@@ -555,6 +594,8 @@ fn dsp_thread(
                         }
                     }
                 }
+                busy += t_bank.elapsed();
+                n_banks += 1;
                 let mut s = shared.status.lock().unwrap();
                 s.banks += 1;
                 if let Some(fe) = &fe {
@@ -562,6 +603,9 @@ fn dsp_thread(
                     s.std_name = s.decoder.std_name;
                 }
                 if t_report.elapsed() >= Duration::from_secs(1) && n_e2 > 0 {
+                    let signal = n_banks as f64 * BANK_SAMPLES as f64 / fs;
+                    s.dsp_load = (busy.as_secs_f64() / signal.max(1e-9)) as f32;
+                    (busy, n_banks) = (Duration::ZERO, 0);
                     // full scale is the 12-bit LA value (2048) on each of I and Q
                     s.power_dbfs =
                         (10.0 * (e2 / n_e2 as f64 / (2.0 * 2048.0 * 2048.0)).log10()) as f32;

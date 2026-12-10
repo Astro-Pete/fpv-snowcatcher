@@ -680,7 +680,7 @@ impl eframe::App for App {
             self.log_t = Instant::now();
             let st = self.live.status();
             log::info!(
-                "live: {:?} {} lock {:.2} colour {} | {:.0} fps, line age {:.2} ms, {:.0} rows/repaint | {:.1} dBFS, carrier {:+.2} MHz | banks {} drops {} queue {} restarts {}",
+                "live: {:?} {} lock {:.2} colour {} | {:.0} fps, line age {:.2} ms, {:.0} rows/repaint | {:.1} dBFS, carrier {:+.2} MHz | banks {} drops {} queue {} restarts {} | DSP load {:.0}%",
                 st.state,
                 st.std_name,
                 st.decoder.lock_recent,
@@ -693,7 +693,8 @@ impl eframe::App for App {
                 st.banks,
                 st.stream_drops,
                 st.queue_drops,
-                st.restarts
+                st.restarts,
+                st.dsp_load * 100.0
             );
         }
         // status text and the stale check need a repaint now and then even with no pictures
