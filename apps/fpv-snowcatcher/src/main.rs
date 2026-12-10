@@ -14,8 +14,9 @@ mod settings;
 #[derive(Parser)]
 #[command(version, about = "Analog FPV receiver and DVR for RTL8812BU adapters")]
 struct Cli {
+    /// No command (as when the app is double-clicked): the live view.
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -83,10 +84,14 @@ enum Command {
 }
 
 fn main() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
-        .format_timestamp_millis()
-        .init();
-    match Cli::parse().command {
+    init_log();
+    let command = Cli::parse().command.unwrap_or(Command::Live {
+        channel: None,
+        gain_db: 30,
+        fullscreen: false,
+        no_vsync: false,
+    });
+    match command {
         Command::Probe => probe(),
         Command::Bringup { stage, channel, bw } => {
             use rtl8822b::Stage;
@@ -318,6 +323,30 @@ fn tune_test(from: &str, to: &str, rounds: u32) -> Result<()> {
     }
     live.stop();
     Ok(())
+}
+
+/// Logs to the terminal, or (started from Finder / Explorer, no terminal) to a file the user can send:
+/// `~/Library/Application Support/FPV_Snowcatcher/fpv-snowcatcher.log` on a Mac,
+/// `%LOCALAPPDATA%\FPV_Snowcatcher\data\fpv-snowcatcher.log` on Windows. The file starts afresh each run.
+fn init_log() {
+    use std::io::IsTerminal;
+    let mut b = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
+    b.format_timestamp_millis();
+    if !std::io::stderr().is_terminal()
+        && let Some(d) = directories::ProjectDirs::from("", "", "FPV_Snowcatcher")
+    {
+        let dir = d.data_local_dir();
+        let _ = std::fs::create_dir_all(dir);
+        if let Ok(f) = std::fs::File::create(dir.join("fpv-snowcatcher.log")) {
+            b.target(env_logger::Target::Pipe(Box::new(f)));
+        }
+    }
+    b.init();
+    log::info!(
+        "FPV_Snowcatcher {} ({})",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS
+    );
 }
 
 fn probe() -> Result<()> {

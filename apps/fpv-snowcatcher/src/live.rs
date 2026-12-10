@@ -91,6 +91,11 @@ pub fn run(o: Options) -> Result<()> {
     let viewport = egui::ViewportBuilder::default()
         .with_title("FPV_Snowcatcher")
         .with_inner_size([1024.0, 768.0])
+        .with_icon(egui::IconData {
+            rgba: include_bytes!("../../../assets/icon-256.rgba").to_vec(),
+            width: 256,
+            height: 256,
+        })
         .with_fullscreen(o.fullscreen);
     let mut wgpu = eframe::egui_wgpu::WgpuConfiguration::default();
     wgpu.surface = eframe::egui_wgpu::SurfaceConfig {

@@ -72,6 +72,10 @@ pub fn find_firmware() -> Option<PathBuf> {
     let name = Path::new("firmware").join("rtw8822b_fw.bin");
     let mut dirs = vec![std::env::current_dir().ok()];
     if let Ok(exe) = std::env::current_exe() {
+        // a macOS app bundle: Contents/MacOS/<exe> -> Contents/Resources/firmware/
+        if let Some(contents) = exe.parent().and_then(Path::parent) {
+            dirs.push(Some(contents.join("Resources")));
+        }
         dirs.extend(
             exe.ancestors()
                 .skip(1)

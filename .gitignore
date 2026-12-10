@@ -10,3 +10,5 @@
 .DS_Store
 /firmware/*.bin
 !/firmware/streamer/*.bin
+# built apps (scripts/build-macos-app.sh, scripts/build-windows.ps1)
+/dist/
