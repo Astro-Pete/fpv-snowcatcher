@@ -104,6 +104,12 @@ enum Command {
         /// Decode but never send the picture to the graphics card (a test of the drawing's cost).
         #[arg(long)]
         no_video: bool,
+        /// Send the graphics card every other row only (the field's own lines): half the data.
+        #[arg(long)]
+        half: bool,
+        /// Send the picture to the graphics card at most this many times a second (a test).
+        #[arg(long)]
+        video_fps: Option<u32>,
     },
 }
 
@@ -129,6 +135,8 @@ fn run() -> Result<()> {
         no_vsync: false,
         seconds: None,
         no_video: false,
+        half: false,
+        video_fps: None,
     });
     match command {
         Command::Probe => probe(),
@@ -182,6 +190,8 @@ fn run() -> Result<()> {
             no_vsync,
             seconds,
             no_video,
+            half,
+            video_fps,
         } => {
             let c = match channel {
                 Some(ch) => Some(
@@ -196,6 +206,8 @@ fn run() -> Result<()> {
                 vsync: !no_vsync,
                 seconds,
                 no_video,
+                half,
+                video_fps,
             })
         }
         Command::TuneTest { from, to, rounds } => tune_test(&from, &to, rounds),
