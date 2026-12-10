@@ -20,3 +20,6 @@ log.workspace = true
 eframe.workspace = true
 crossbeam-channel.workspace = true
 num-complex.workspace = true
+serde.workspace = true
+rfd = "0.15"
+directories = "6"

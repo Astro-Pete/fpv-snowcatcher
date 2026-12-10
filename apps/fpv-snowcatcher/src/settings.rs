@@ -1,0 +1,70 @@
+//! Settings kept between runs: the recording folder, the recording quality and the last channel.
+//!
+//! Stored as JSON in the platform's config folder (macOS: `~/Library/Application Support/FPV_Snowcatcher`,
+//! Windows: `%APPDATA%\FPV_Snowcatcher\config`).
+
+use std::path::PathBuf;
+
+use fpv_dvr::Quality;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Where recordings go.
+    pub record_dir: PathBuf,
+    pub quality: Quality,
+    /// The channel last tuned to (e.g. "R8").
+    pub channel: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            record_dir: default_record_dir(),
+            quality: Quality::High,
+            channel: "R8".into(),
+        }
+    }
+}
+
+/// `Movies/FPV DVR` on a Mac, `Videos\FPV DVR` on Windows (the home folder if neither is known).
+pub fn default_record_dir() -> PathBuf {
+    let base = directories::UserDirs::new()
+        .and_then(|u| {
+            u.video_dir()
+                .map(|p| p.to_path_buf())
+                .or_else(|| Some(u.home_dir().to_path_buf()))
+        })
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("FPV DVR")
+}
+
+fn file() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", "FPV_Snowcatcher")
+        .map(|d| d.config_dir().join("settings.json"))
+}
+
+impl Settings {
+    pub fn load() -> Settings {
+        file()
+            .and_then(|f| std::fs::read(f).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let Some(f) = file() else { return };
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        match serde_json::to_vec_pretty(self) {
+            Ok(b) => {
+                if let Err(e) = std::fs::write(&f, b) {
+                    log::warn!("saving settings to {}: {e}", f.display());
+                }
+            }
+            Err(e) => log::warn!("settings: {e}"),
+        }
+    }
+}

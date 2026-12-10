@@ -8,5 +8,7 @@
 //! gain control, diversity and the rate fallback are still to come.
 
 pub mod live;
+pub mod scan;
 
 pub use live::{Live, LiveConfig, LiveStatus, RadioState};
+pub use scan::{ChannelLevel, ScanResult};

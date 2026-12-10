@@ -181,6 +181,16 @@ Rust captures decode correctly in both Rust and C++.
 
 ### Phase 4: DVR
 
+> **Status (2026-12-10): recording works.** `fpv_dvr::video::Recorder`: OpenH264 (built from source) on its own
+> thread behind an 8-picture queue (drops, never blocks the live view); fragmented MP4 (`fpv_dvr::mp4`), one fragment
+> per second (key picture each second), so a `kill -9` loses only the last second (tested); 4:3 aspect stored (8:9
+> NTSC, 16:15 PAL); files split before 3.9 GB (FAT32 cards); stops with a message below 150 MB free or when the disk
+> goes. Quality High 8 / Medium 4 / Low 2 Mb/s (3.6 / 1.8 / 0.9 GB per hour). In the app: R or the Record button,
+> quality menu, folder chooser (any disk: internal, USB, SD card; default `Movies/FPV DVR`), free space shown,
+> blinking REC with time and size; settings kept in the config folder. `replay decode --record DIR` records a
+> capture. To do: auto-record on signal, raw IQ recording from the app, playback check of a long recording in
+> QuickTime.
+
 - **Record button / R key**, and an **auto-record option** that starts on signal and stops after N seconds without signal
   (like goggles).
 - Encoding on its own thread with a **bounded queue**: if the computer is too slow, the recording drops frames; the live
@@ -198,7 +208,11 @@ recording causes no measurable increase in live latency.
 
 ### Phase 5: Extras (in rough order of value)
 
-- Band scan and spectrum/waterfall view, "find my drone" (strongest channel).
+- Band scan (done 2026-12-10, `fpv_radio::scan`): quick retunes across all 48 channels in ~1.3 s, each channel
+  measured over 24 slices of 0.2 ms; Wi-Fi is told apart by its bursts (level moves 4-45 dB vs ~1 dB for a video
+  transmitter). Scan panel (S): every channel by band, coloured strong video / weak video / bursty Wi-Fi / quiet,
+  click to tune. Auto tune (A): only a strong (>= 15 dB) continuous signal, like a quad near the receiver.
+  `fpv-snowcatcher scan` from the command line. Still to do: a spectrum/waterfall view.
 - Two adapters at once (more diversity or two pilots), following PlayRX.
 - Analog audio subcarrier (6.5 MHz) into the DVR. Not in upstream; new work.
 - HDZero digital decoding (upstream has it; would need its own port).

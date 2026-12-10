@@ -1,24 +1,39 @@
-//! `fpv-snowcatcher live`: the live view. Full screen on any display, a hideable overlay, keyboard control.
+//! `fpv-snowcatcher live`: the live view, with the DVR and the band scan.
 //!
-//! Keys: F or F11 full screen, Esc leave full screen, H overlay, Up / Down channel, Left / Right band, Q quit.
+//! Keys: R record, S scan, A auto tune, F or F11 full screen, Esc leave full screen / close the scan, H controls and
+//! overlay, Up / Down channel, Left / Right band, Q quit. Everything also has a button in the control bar.
 //!
 //! Each picture row goes to the GPU as soon as it is decoded (the rows below it still show the previous field), and
 //! the window is repainted at once with one frame queued at the display: what is on screen is at most about one
 //! display refresh behind the radio, not a whole field. When no new picture has come for a while, or the radio is
 //! restarting, the picture is dimmed behind a large warning so that a stall never looks like a frozen scene.
+//!
+//! Recording: each finished picture is handed to the DVR's encoder thread (never waited for); see `fpv_dvr::video`.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, TextureOptions, Vec2};
+use eframe::egui::{
+    self, Align2, Color32, FontId, Key, Pos2, Rect, RichText, TextureOptions, Vec2,
+};
 use fpv_dsp::channels::{Band, Channel};
 use fpv_dsp::decoder::{DecoderOpts, Frame, Lines};
 use fpv_dsp::frontend::FrontEndOpts;
-use fpv_radio::{Live, LiveConfig, RadioState};
+use fpv_dvr::{Quality, Recorder};
+use fpv_radio::{Live, LiveConfig, RadioState, ScanResult};
+
+use crate::settings::Settings;
 
 /// No new picture for this long: show NO SIGNAL.
 const STALE: Duration = Duration::from_millis(250);
+/// Messages stay up this long.
+const TOAST: Duration = Duration::from_secs(6);
+
+const GREEN: Color32 = Color32::from_rgb(120, 255, 140);
+const RED: Color32 = Color32::from_rgb(255, 70, 60);
+const AMBER: Color32 = Color32::from_rgb(255, 180, 60);
 
 /// The picture as the decoder builds it, row by row, and which rows changed since the last upload.
 #[derive(Default)]
@@ -35,7 +50,8 @@ struct Latest {
 }
 
 pub struct Options {
-    pub channel: Channel,
+    /// None: the channel used last time.
+    pub channel: Option<Channel>,
     pub gain_db: u32,
     pub fullscreen: bool,
     pub vsync: bool,
@@ -44,6 +60,9 @@ pub struct Options {
 struct App {
     live: Live,
     latest: Arc<Mutex<Latest>>,
+    /// The recording, shared with the decoder's picture callback.
+    rec: Arc<Mutex<Option<Recorder>>>,
+    settings: Settings,
     tex: Option<egui::TextureHandle>,
     shown_at: Option<Instant>,
     /// Newest row finished -> handed to the GPU, averaged (ms).
@@ -58,12 +77,20 @@ struct App {
     overlay: bool,
     fullscreen: bool,
     log_t: Instant,
+    /// The scan panel is open.
+    scan_open: bool,
+    /// The last scan result seen (its seq).
+    scan_seen: u64,
+    /// Free space on the recording disk, refreshed now and then.
+    free: Option<u64>,
+    free_t: Option<Instant>,
+    toast: Option<(String, Color32, Instant)>,
 }
 
 pub fn run(o: Options) -> Result<()> {
     let viewport = egui::ViewportBuilder::default()
         .with_title("FPV_Snowcatcher")
-        .with_inner_size([960.0, 720.0])
+        .with_inner_size([1024.0, 768.0])
         .with_fullscreen(o.fullscreen);
     let mut wgpu = eframe::egui_wgpu::WgpuConfiguration::default();
     wgpu.surface = eframe::egui_wgpu::SurfaceConfig {
@@ -80,15 +107,28 @@ pub fn run(o: Options) -> Result<()> {
         wgpu_options: wgpu,
         ..Default::default()
     };
-    let (channel, gain_db, fullscreen) = (o.channel, o.gain_db, o.fullscreen);
+    let mut settings = Settings::load();
+    let channel = o
+        .channel
+        .or_else(|| Channel::parse(&settings.channel))
+        .unwrap_or_else(|| Channel::parse("R8").unwrap());
+    settings.channel = channel.to_string();
+    let (gain_db, fullscreen) = (o.gain_db, o.fullscreen);
     eframe::run_native(
         "fpv-snowcatcher",
         native,
         Box::new(move |cc| {
             let latest = Arc::new(Mutex::new(Latest::default()));
+            let rec: Arc<Mutex<Option<Recorder>>> = Arc::new(Mutex::new(None));
             let ctx = cc.egui_ctx.clone();
-            let frame_latest = latest.clone();
-            let on_frame = Arc::new(move |_: &Frame| frame_latest.lock().unwrap().fields += 1);
+            // each finished picture: counted, and recorded if a recording is on
+            let (frame_latest, frame_rec) = (latest.clone(), rec.clone());
+            let on_frame = Arc::new(move |f: &Frame| {
+                frame_latest.lock().unwrap().fields += 1;
+                if let Some(r) = frame_rec.lock().unwrap().as_mut() {
+                    r.push(f.data, f.width, f.height);
+                }
+            });
             // each finished row goes straight into the shared picture; the next repaint uploads the new rows
             let lines_latest = latest.clone();
             let on_lines = Arc::new(move |li: &Lines| {
@@ -128,9 +168,12 @@ pub fn run(o: Options) -> Result<()> {
                 },
                 on_frame,
             );
+            settings.save();
             Ok(Box::new(App {
                 live,
                 latest,
+                rec,
+                settings,
                 tex: None,
                 shown_at: None,
                 age_ms: 0.0,
@@ -143,10 +186,32 @@ pub fn run(o: Options) -> Result<()> {
                 overlay: true,
                 fullscreen,
                 log_t: Instant::now(),
+                scan_open: false,
+                scan_seen: 0,
+                free: None,
+                free_t: None,
+                toast: None,
             }))
         }),
     )
     .map_err(|e| anyhow::anyhow!("window: {e}"))
+}
+
+fn gb(b: u64) -> String {
+    if b >= 1_000_000_000 {
+        format!("{:.1} GB", b as f64 / 1e9)
+    } else {
+        format!("{:.0} MB", b as f64 / 1e6)
+    }
+}
+
+fn hms(d: Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    }
 }
 
 impl App {
@@ -167,6 +232,106 @@ impl App {
     fn set_channel(&mut self, c: Channel) {
         self.channel = c;
         self.live.retune(u32::from(c.mhz()));
+        self.settings.channel = c.to_string();
+        self.settings.save();
+    }
+
+    fn say(&mut self, msg: impl Into<String>, colour: Color32) {
+        self.toast = Some((msg.into(), colour, Instant::now()));
+    }
+
+    fn recording(&self) -> bool {
+        self.rec.lock().unwrap().is_some()
+    }
+
+    fn toggle_record(&mut self) {
+        let mut rec = self.rec.lock().unwrap();
+        if let Some(r) = rec.take() {
+            drop(rec);
+            let st = r.stop();
+            let file = st.file.as_ref().map_or(String::new(), |p| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            });
+            self.say(format!("Saved {file} ({})", gb(st.bytes)), GREEN);
+            return;
+        }
+        match Recorder::start(
+            &self.settings.record_dir,
+            &self.channel.to_string(),
+            self.settings.quality,
+        ) {
+            Ok(r) => {
+                *rec = Some(r);
+                drop(rec);
+                self.say(
+                    format!("Recording to {}", self.settings.record_dir.display()),
+                    GREEN,
+                );
+            }
+            Err(e) => {
+                drop(rec);
+                self.say(format!("Cannot record: {e}"), RED);
+            }
+        }
+    }
+
+    fn choose_folder(&mut self) {
+        let mut d = rfd::FileDialog::new().set_title("Folder for recordings");
+        if self.settings.record_dir.exists() {
+            d = d.set_directory(&self.settings.record_dir);
+        }
+        if let Some(p) = d.pick_folder() {
+            self.set_folder(p);
+        }
+    }
+
+    fn set_folder(&mut self, p: PathBuf) {
+        self.settings.record_dir = p;
+        self.settings.save();
+        self.free_t = None;
+    }
+
+    fn start_scan(&mut self, auto: bool) {
+        if matches!(self.live.status().state, RadioState::Scanning(_)) {
+            return;
+        }
+        self.live.scan(auto);
+        if !auto {
+            self.scan_open = true;
+        }
+    }
+
+    /// A new scan result: an auto tune moves to the channel found.
+    fn take_scan(&mut self, r: &ScanResult) {
+        if r.seq <= self.scan_seen {
+            return;
+        }
+        self.scan_seen = r.seq;
+        if !r.auto {
+            return;
+        }
+        match r.tuned {
+            Some(c) => {
+                self.channel = c;
+                self.settings.channel = c.to_string();
+                self.settings.save();
+                let lvl = r
+                    .channels
+                    .iter()
+                    .find(|l| l.channel == c)
+                    .map_or(0.0, |l| l.level_db);
+                self.say(
+                    format!("Auto tune: {c} ({} MHz), {lvl:.0} dB", c.mhz()),
+                    GREEN,
+                );
+            }
+            None => self.say(
+                "Auto tune: no strong video signal found. Is the quad on and close by?",
+                AMBER,
+            ),
+        }
     }
 
     fn upload(&mut self, ctx: &egui::Context) {
@@ -217,11 +382,204 @@ impl App {
             self.fps_t = Instant::now();
         }
     }
+
+    /// The bottom control bar: recording, quality, folder, scan, auto tune, channel.
+    fn control_bar(&mut self, ctx: &egui::Context, scanning: bool) {
+        let recording = self.recording();
+        egui::Area::new(egui::Id::unique("controls"))
+            .anchor(Align2::CENTER_BOTTOM, [0.0, -12.0])
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(Color32::from_black_alpha(200))
+                    .corner_radius(8)
+                    .inner_margin(10)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            // record
+                            let (label, fill) = if recording {
+                                ("■ Stop (R)", Color32::from_rgb(170, 30, 30))
+                            } else {
+                                ("● Record (R)", Color32::from_rgb(90, 20, 20))
+                            };
+                            if ui
+                                .add(egui::Button::new(RichText::new(label).strong()).fill(fill))
+                                .clicked()
+                            {
+                                self.toggle_record();
+                            }
+                            // quality
+                            let mut q = self.settings.quality;
+                            ui.add_enabled_ui(!recording, |ui| {
+                                egui::ComboBox::from_id_salt("quality")
+                                    .selected_text(format!("{} quality", q.name()))
+                                    .show_ui(ui, |ui| {
+                                        for x in Quality::ALL {
+                                            ui.selectable_value(
+                                                &mut q,
+                                                x,
+                                                format!(
+                                                    "{}: {} Mb/s, ~{:.1} GB per hour",
+                                                    x.name(),
+                                                    x.bits_per_second() / 1_000_000,
+                                                    x.gb_per_hour()
+                                                ),
+                                            );
+                                        }
+                                    });
+                            });
+                            if q != self.settings.quality {
+                                self.settings.quality = q;
+                                self.settings.save();
+                            }
+                            // folder
+                            let dir = &self.settings.record_dir;
+                            let name = dir
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_else(|| dir.display().to_string());
+                            let free = self.free.map_or(String::new(), |f| format!(" ({} free)", gb(f)));
+                            let resp = ui
+                                .add_enabled(!recording, egui::Button::new(format!("📁 {name}{free}")))
+                                .on_hover_text(format!(
+                                    "Recordings go to {}\nClick to choose another folder: this computer, a USB drive or an SD card.",
+                                    dir.display()
+                                ));
+                            if resp.clicked() {
+                                self.choose_folder();
+                            }
+                            ui.separator();
+                            if ui
+                                .add_enabled(!scanning, egui::Button::new("Scan (S)"))
+                                .on_hover_text("Show which channels have a signal; click one to tune to it")
+                                .clicked()
+                            {
+                                self.start_scan(false);
+                            }
+                            if ui
+                                .add_enabled(!scanning, egui::Button::new("Auto tune (A)"))
+                                .on_hover_text("Tune to the strongest continuous video signal (a quad close by)")
+                                .clicked()
+                            {
+                                self.start_scan(true);
+                            }
+                            ui.separator();
+                            if ui.button("◀").clicked() {
+                                self.step_channel(-1);
+                            }
+                            ui.label(
+                                RichText::new(format!("{} {} MHz", self.channel, self.channel.mhz()))
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                            if ui.button("▶").clicked() {
+                                self.step_channel(1);
+                            }
+                        });
+                    });
+            });
+    }
+
+    /// The scan panel: every channel by band, coloured by what is there; click to tune.
+    fn scan_panel(&mut self, ctx: &egui::Context, st: &fpv_radio::LiveStatus) {
+        let mut open = self.scan_open;
+        let mut pick = None;
+        let mut again = false;
+        egui::Window::new("Channel scan")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, -30.0])
+            .show(ctx, |ui| {
+                if let RadioState::Scanning(p) = st.state {
+                    ui.add(egui::ProgressBar::new(p).text("Scanning…"));
+                }
+                let Some(r) = &st.scan else {
+                    ui.label("Scanning the band…");
+                    return;
+                };
+                ui.label(format!(
+                    "Scanned all {} channels in {:.1} s. Click a channel to tune to it.",
+                    r.channels.len(),
+                    f64::from(r.millis) / 1e3
+                ));
+                ui.add_space(6.0);
+                egui::Grid::new("scan_grid")
+                    .spacing([4.0, 4.0])
+                    .show(ui, |ui| {
+                        for band in Band::ALL {
+                            ui.label(RichText::new(band.name()).strong());
+                            for l in r.channels.iter().filter(|l| l.channel.band == band) {
+                                let c = l.channel;
+                                let (fill, note) = if l.strong() {
+                                    (
+                                        Color32::from_rgb(20, 130, 40),
+                                        format!("{:.0} dB", l.level_db),
+                                    )
+                                } else if l.video_like() {
+                                    (
+                                        Color32::from_rgb(40, 90, 50),
+                                        format!("{:.0} dB", l.level_db),
+                                    )
+                                } else if l.busy() {
+                                    (Color32::from_rgb(120, 80, 20), "Wi-Fi?".to_string())
+                                } else {
+                                    (Color32::from_gray(40), "-".to_string())
+                                };
+                                let current = c == self.channel;
+                                let text = RichText::new(format!("{c}\n{}\n{note}", c.mhz()))
+                                    .size(12.0)
+                                    .color(if current {
+                                        Color32::YELLOW
+                                    } else {
+                                        Color32::WHITE
+                                    });
+                                let b = egui::Button::new(text)
+                                    .fill(fill)
+                                    .min_size(Vec2::new(64.0, 52.0));
+                                let resp = ui.add(b).on_hover_text(format!(
+                                    "{c} {} MHz: {:.1} dB steady, {:.1} dB peak, moves {:.1} dB",
+                                    c.mhz(),
+                                    l.level_db,
+                                    l.peak_db,
+                                    l.spread_db
+                                ));
+                                if resp.clicked() {
+                                    pick = Some(c);
+                                }
+                            }
+                            ui.end_row();
+                        }
+                    });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.colored_label(Color32::from_rgb(60, 200, 80), "■ strong video");
+                    ui.colored_label(Color32::from_rgb(80, 150, 90), "■ weak video");
+                    ui.colored_label(Color32::from_rgb(220, 150, 40), "■ bursty (likely Wi-Fi)");
+                    ui.colored_label(Color32::GRAY, "■ quiet");
+                });
+                ui.add_space(4.0);
+                let scanning = matches!(st.state, RadioState::Scanning(_));
+                if ui
+                    .add_enabled(!scanning, egui::Button::new("Scan again"))
+                    .clicked()
+                {
+                    again = true;
+                }
+            });
+        self.scan_open = open;
+        if let Some(c) = pick {
+            self.set_channel(c);
+            self.scan_open = false;
+        }
+        if again {
+            self.start_scan(false);
+        }
+    }
 }
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let (f, esc, h, up, down, left, right, q) = ctx.input(|i| {
+        let (f, esc, h, up, down, left, right, q, r, s, a) = ctx.input(|i| {
             (
                 i.key_pressed(Key::F) || i.key_pressed(Key::F11),
                 i.key_pressed(Key::Escape),
@@ -231,9 +589,14 @@ impl eframe::App for App {
                 i.key_pressed(Key::ArrowLeft),
                 i.key_pressed(Key::ArrowRight),
                 i.key_pressed(Key::Q),
+                i.key_pressed(Key::R),
+                i.key_pressed(Key::S),
+                i.key_pressed(Key::A),
             )
         });
-        if f || (esc && self.fullscreen) {
+        if esc && self.scan_open {
+            self.scan_open = false;
+        } else if f || (esc && self.fullscreen) {
             self.fullscreen = !self.fullscreen && !esc;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
         }
@@ -252,11 +615,63 @@ impl eframe::App for App {
         if left {
             self.step_band(-1);
         }
+        if r {
+            self.toggle_record();
+        }
+        if s {
+            self.start_scan(false);
+        }
+        if a {
+            self.start_scan(true);
+        }
         if q {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.upload(ctx);
-        if self.log_t.elapsed() >= Duration::from_secs(2) {
+
+        // a recording that stopped by itself (disk full, card pulled): say why
+        let stopped = {
+            let mut rec = self.rec.lock().unwrap();
+            match rec.as_ref().map(|r| r.stats()) {
+                Some(s) if !s.running => {
+                    let r = rec.take().unwrap();
+                    drop(rec);
+                    Some((r.stop(), s.error))
+                }
+                _ => None,
+            }
+        };
+        if let Some((st, err)) = stopped {
+            self.say(
+                format!(
+                    "Recording stopped: {} ({} saved)",
+                    err.unwrap_or_else(|| "unknown error".into()),
+                    gb(st.bytes)
+                ),
+                RED,
+            );
+        }
+        if self
+            .free_t
+            .is_none_or(|t| t.elapsed() > Duration::from_secs(3))
+        {
+            self.free_t = Some(Instant::now());
+            let d = &self.settings.record_dir;
+            // the folder may not exist yet: ask about the nearest one that does
+            let mut p = d.as_path();
+            while !p.exists() {
+                match p.parent() {
+                    Some(x) => p = x,
+                    None => break,
+                }
+            }
+            self.free = fpv_dvr::video::free_space(p);
+        }
+        if let Some(r) = self.live.status().scan {
+            self.take_scan(&r);
+        }
+
+        if self.log_t.elapsed() >= Duration::from_secs(10) {
             self.log_t = Instant::now();
             let st = self.live.status();
             log::info!(
@@ -286,101 +701,161 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let full = ui.max_rect();
-        let p = ui.painter();
-        p.rect_filled(full, 0.0, Color32::BLACK);
+        let ctx = ui.ctx().clone();
         let st = self.live.status();
         let stale = self.shown_at.is_none_or(|t| t.elapsed() > STALE);
         let live = st.state == RadioState::Streaming && !stale;
+        let scanning = matches!(st.state, RadioState::Scanning(_));
+        {
+            let p = ui.painter();
+            p.rect_filled(full, 0.0, Color32::BLACK);
 
-        // the picture, 4:3 and as large as fits
-        if let Some(t) = &self.tex {
-            let (w, h) = (full.width(), full.height());
-            let size = if w / h > 4.0 / 3.0 {
-                Vec2::new(h * 4.0 / 3.0, h)
-            } else {
-                Vec2::new(w, w * 3.0 / 4.0)
-            };
-            let r = Rect::from_center_size(full.center(), size);
-            let tint = if live {
-                Color32::WHITE
-            } else {
-                Color32::from_gray(70)
-            };
-            p.image(
-                t.id(),
-                r,
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                tint,
-            );
+            // the picture, 4:3 and as large as fits
+            if let Some(t) = &self.tex {
+                let (w, h) = (full.width(), full.height());
+                let size = if w / h > 4.0 / 3.0 {
+                    Vec2::new(h * 4.0 / 3.0, h)
+                } else {
+                    Vec2::new(w, w * 3.0 / 4.0)
+                };
+                let r = Rect::from_center_size(full.center(), size);
+                let tint = if live {
+                    Color32::WHITE
+                } else {
+                    Color32::from_gray(70)
+                };
+                p.image(
+                    t.id(),
+                    r,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    tint,
+                );
+            }
+
+            if !live && !self.scan_open {
+                let msg = match &st.state {
+                    RadioState::Streaming => "NO SIGNAL".to_string(),
+                    RadioState::Restarting(_) => "RESTARTING".to_string(),
+                    RadioState::Starting(s) => format!("STARTING\n{s}"),
+                    RadioState::Error(e) => format!("NOT RECEIVING\n{e}"),
+                    RadioState::Scanning(p) => format!("SCANNING {:.0}%", p * 100.0),
+                };
+                let size = (full.height() / 12.0).clamp(18.0, 72.0);
+                p.text(
+                    full.center(),
+                    Align2::CENTER_CENTER,
+                    msg,
+                    FontId::proportional(size),
+                    RED,
+                );
+            }
+
+            // recording: always shown, top right
+            if let Some(r) = self.rec.lock().unwrap().as_ref() {
+                let s = r.stats();
+                let blink = (r.elapsed().as_millis() / 500) % 2 == 0;
+                let text = format!(
+                    "{} REC {}  {}  {}{}",
+                    if blink { "●" } else { " " },
+                    hms(r.elapsed()),
+                    gb(s.bytes),
+                    self.settings.quality.name(),
+                    if s.dropped > 0 {
+                        format!("  ({} dropped)", s.dropped)
+                    } else {
+                        String::new()
+                    }
+                );
+                let pos = Pos2::new(full.max.x - 14.0, full.min.y + 12.0);
+                let font = FontId::proportional(20.0);
+                p.text(
+                    pos + Vec2::new(1.0, 1.0),
+                    Align2::RIGHT_TOP,
+                    &text,
+                    font.clone(),
+                    Color32::BLACK,
+                );
+                p.text(pos, Align2::RIGHT_TOP, text, font, RED);
+            }
+
+            // a message, middle bottom above the controls
+            if let Some((msg, colour, at)) = &self.toast
+                && at.elapsed() < TOAST
+            {
+                let pos = Pos2::new(
+                    full.center().x,
+                    full.max.y - if self.overlay { 80.0 } else { 30.0 },
+                );
+                let font = FontId::proportional(17.0);
+                p.text(
+                    pos + Vec2::new(1.0, 1.0),
+                    Align2::CENTER_BOTTOM,
+                    msg,
+                    font.clone(),
+                    Color32::BLACK,
+                );
+                p.text(pos, Align2::CENTER_BOTTOM, msg, font, *colour);
+            }
+
+            if self.overlay {
+                let d = &st.decoder;
+                let lock = if d.acquiring {
+                    "searching".to_string()
+                } else {
+                    format!("lock {:.0}%", d.lock_recent * 100.0)
+                };
+                let text = format!(
+                    "{} {} MHz   chip {} MHz{}   gain {} dB\n{} {}  colour {}  {:.0} fps  line age {:.1} ms\nsignal {:.1} dBFS  drops {} (queue {})  restarts {}\nR record  S scan  A auto tune  F full screen  H hide  ↑↓ channel  ←→ band  Q quit",
+                    self.channel,
+                    self.channel.mhz(),
+                    st.centre_mhz,
+                    if st.carrier_found {
+                        format!(" (carrier {:+.2} MHz)", st.offset_hz / 1e6)
+                    } else {
+                        String::new()
+                    },
+                    self.gain_db,
+                    if st.std_name.is_empty() {
+                        "-"
+                    } else {
+                        st.std_name
+                    },
+                    lock,
+                    if d.colour { "on" } else { "off" },
+                    self.fps,
+                    self.age_ms,
+                    st.power_dbfs,
+                    st.stream_drops,
+                    st.queue_drops,
+                    st.restarts,
+                );
+                let pos = full.min + Vec2::new(12.0, 10.0);
+                let font = FontId::monospace(13.0);
+                // a shadow keeps it readable on a bright picture
+                p.text(
+                    pos + Vec2::new(1.0, 1.0),
+                    Align2::LEFT_TOP,
+                    &text,
+                    font.clone(),
+                    Color32::BLACK,
+                );
+                p.text(pos, Align2::LEFT_TOP, text, font, GREEN);
+            }
         }
-
-        if !live {
-            let msg = match &st.state {
-                RadioState::Streaming => "NO SIGNAL".to_string(),
-                RadioState::Restarting(_) => "RESTARTING".to_string(),
-                RadioState::Starting(s) => format!("STARTING\n{s}"),
-                RadioState::Error(e) => format!("NOT RECEIVING\n{e}"),
-            };
-            let size = (full.height() / 12.0).clamp(18.0, 72.0);
-            p.text(
-                full.center(),
-                Align2::CENTER_CENTER,
-                msg,
-                FontId::proportional(size),
-                Color32::from_rgb(255, 80, 60),
-            );
-        }
-
         if self.overlay {
-            let d = &st.decoder;
-            let lock = if d.acquiring {
-                "searching".to_string()
-            } else {
-                format!("lock {:.0}%", d.lock_recent * 100.0)
-            };
-            let text = format!(
-                "{} {} MHz   chip {} MHz{}   gain {} dB\n{} {}  colour {}  {:.0} fps  line age {:.1} ms ({:.0} rows/repaint)\nsignal {:.1} dBFS  drops {} (queue {})  restarts {}\nF full screen  H overlay  ↑↓ channel  ←→ band  Q quit",
-                self.channel,
-                self.channel.mhz(),
-                st.centre_mhz,
-                if st.carrier_found {
-                    format!(" (carrier {:+.2} MHz)", st.offset_hz / 1e6)
-                } else {
-                    String::new()
-                },
-                self.gain_db,
-                if st.std_name.is_empty() {
-                    "-"
-                } else {
-                    st.std_name
-                },
-                lock,
-                if d.colour { "on" } else { "off" },
-                self.fps,
-                self.age_ms,
-                self.rows_per_upload,
-                st.power_dbfs,
-                st.stream_drops,
-                st.queue_drops,
-                st.restarts,
-            );
-            let pos = full.min + Vec2::new(12.0, 10.0);
-            let font = FontId::monospace(13.0);
-            // a shadow keeps it readable on a bright picture
-            p.text(
-                pos + Vec2::new(1.0, 1.0),
-                Align2::LEFT_TOP,
-                &text,
-                font.clone(),
-                Color32::BLACK,
-            );
-            p.text(
-                pos,
-                Align2::LEFT_TOP,
-                text,
-                font,
-                Color32::from_rgb(120, 255, 140),
-            );
+            self.control_bar(&ctx, scanning);
+        }
+        if self.scan_open {
+            self.scan_panel(&ctx, &st);
+        }
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        // finish the file properly on quit
+        if let Some(r) = self.rec.lock().unwrap().take() {
+            let _ = r.stop();
         }
     }
 }

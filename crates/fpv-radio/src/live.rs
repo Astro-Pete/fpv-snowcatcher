@@ -5,7 +5,7 @@
 //! drop banks or end the run. So banks go into a bounded queue; when the DSP falls behind, the newest is dropped and
 //! counted.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -17,6 +17,8 @@ use fpv_dsp::frontend::{FrontEnd, FrontEndOpts};
 use fpv_dsp::spectrum::{Psd, find_humps};
 use wsdr::{BANK_BYTES, BANK_SAMPLES, LaRingCfg, StreamCfg, la_i, la_q};
 
+use crate::scan::{self, ScanResult};
+
 /// Banks queued between the radio and the DSP (~52 ms at 40 MS/s; normally almost empty).
 const QUEUE_BANKS: usize = 256;
 /// The chip is tuned this far below the transmitter: its DC filter eats FM video near its centre.
@@ -25,6 +27,9 @@ const OFFSET_BELOW_MHZ: i32 = 6;
 const SCAN_SAMPLES: usize = 1 << 20;
 /// The repeated search while no carrier is found: 6.5 ms, short enough not to hold the decoder up.
 const RESCAN_SAMPLES: usize = 1 << 18;
+/// Band scan, per step: banks skipped after the retune, then banks measured (8192 samples each, 0.2 ms).
+const SCAN_SETTLE_BANKS: usize = 2;
+const SCAN_BANKS: usize = 24;
 
 pub type FrameCallback = Arc<dyn Fn(&Frame) + Send + Sync>;
 /// Rows of the picture as they are finished (low-latency display).
@@ -50,6 +55,8 @@ pub enum RadioState {
     Restarting(String),
     /// Waiting before trying again (for example: no adapter, or it is on USB 2).
     Error(String),
+    /// Scanning the band: progress 0..1.
+    Scanning(f32),
 }
 
 #[derive(Debug, Clone)]
@@ -71,6 +78,8 @@ pub struct LiveStatus {
     pub power_dbfs: f32,
     pub decoder: DecoderStats,
     pub std_name: &'static str,
+    /// The last band scan.
+    pub scan: Option<ScanResult>,
 }
 
 impl LiveStatus {
@@ -88,6 +97,7 @@ impl LiveStatus {
             power_dbfs: f32::NEG_INFINITY,
             decoder: DecoderStats::default(),
             std_name: "",
+            scan: None,
         }
     }
 }
@@ -110,6 +120,8 @@ struct Shared {
     stop: AtomicBool,
     /// 0: none, else the transmitter MHz to retune to.
     retune: AtomicU32,
+    /// 0: none, 1: scan the band, 2: scan and tune to the strongest channel.
+    scan: AtomicU8,
     status: Mutex<LiveStatus>,
 }
 
@@ -124,6 +136,7 @@ impl Live {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             retune: AtomicU32::new(0),
+            scan: AtomicU8::new(0),
             status: Mutex::new(LiveStatus::new(cfg.tx_mhz)),
         });
         let (tx, rx) = bounded::<Msg>(QUEUE_BANKS);
@@ -153,9 +166,17 @@ impl Live {
         self.shared.status.lock().unwrap().clone()
     }
 
-    /// Tune to another transmitter frequency (the adapter is brought up again on the new channel, ~1.7 s).
+    /// Tune to another transmitter frequency (a quick retune, ~150 ms to a picture).
     pub fn retune(&self, tx_mhz: u32) {
         self.shared.retune.store(tx_mhz, Ordering::Relaxed);
+    }
+
+    /// Scans the band (~1-2 s, no picture meanwhile); the result appears in [`LiveStatus::scan`]. `auto`: then tunes
+    /// to the strongest channel, if there is one.
+    pub fn scan(&self, auto: bool) {
+        self.shared
+            .scan
+            .store(if auto { 2 } else { 1 }, Ordering::Relaxed);
     }
 
     pub fn stop(&mut self) {
@@ -274,6 +295,7 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
                 |bank, _| {
                     if shared.stop.load(Ordering::Relaxed)
                         || shared.retune.load(Ordering::Relaxed) != 0
+                        || shared.scan.load(Ordering::Relaxed) != 0
                     {
                         return false;
                     }
@@ -302,6 +324,27 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
             }
             if shared.stop.load(Ordering::Relaxed) {
                 break;
+            }
+            let mode = shared.scan.swap(0, Ordering::Relaxed);
+            if mode != 0 {
+                let auto = mode == 2;
+                let mut r = run_scan(shared, &mut dev, &scfg, &prologue, auto);
+                if let Some(c) = r.best.filter(|_| auto) {
+                    r.tuned = Some(c);
+                    tx_mhz = u32::from(c.mhz());
+                }
+                log::info!(
+                    "scan in {} ms: best {}{}",
+                    r.millis,
+                    r.best
+                        .map_or("none".into(), |c| format!("{c} ({} MHz)", c.mhz())),
+                    if auto { ", auto tune" } else { "" }
+                );
+                shared.status.lock().unwrap().scan = Some(r);
+                // back to the channel (the old one, or the one found)
+                if shared.retune.load(Ordering::Relaxed) == 0 {
+                    shared.retune.store(tx_mhz, Ordering::Relaxed);
+                }
             }
             let r = shared.retune.swap(0, Ordering::Relaxed);
             if r != 0 {
@@ -356,6 +399,66 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
             }
         }
     }
+}
+
+/// One band scan on the running adapter (stream stopped): a quick retune and a few milliseconds of samples per step.
+fn run_scan(
+    shared: &Shared,
+    dev: &mut rtl8822b::Device,
+    scfg: &StreamCfg,
+    prologue: &[u8],
+    auto: bool,
+) -> ScanResult {
+    let t = Instant::now();
+    let plan = scan::plan();
+    let mut levels = Vec::new();
+    let mut m = scan::Measure::default();
+    let mut iq = vec![Cf32::new(0.0, 0.0); BANK_SAMPLES];
+    for (i, &centre) in plan.iter().enumerate() {
+        set_state(shared, RadioState::Scanning(i as f32 / plan.len() as f32));
+        if shared.stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let primary = ((centre - 5000) / 5 - 2) as u8;
+        if let Err(e) = dev.retune(primary, 40) {
+            log::warn!("scan: retune to {centre} MHz failed: {e}");
+            continue;
+        }
+        m.reset();
+        let mut n = 0;
+        let st = wsdr::stream::run(
+            &dev.chip.usb,
+            scfg,
+            prologue,
+            |bank, _| {
+                n += 1;
+                if n <= SCAN_SETTLE_BANKS {
+                    return true; // the synthesizer settles
+                }
+                for (s, w) in iq.iter_mut().zip(bank.as_chunks::<8>().0) {
+                    let w = u64::from_le_bytes(*w);
+                    *s = Cf32::new(la_i(w) as f32, la_q(w) as f32);
+                }
+                m.add(&iq);
+                n < SCAN_SETTLE_BANKS + SCAN_BANKS
+            },
+            Some(&shared.stop),
+        );
+        if !st.error.is_empty() && m.frames() == 0 {
+            log::warn!("scan: no samples at {centre} MHz: {}", st.error);
+            continue;
+        }
+        levels.extend(m.levels(centre, scfg.fs()));
+    }
+    let seq = shared
+        .status
+        .lock()
+        .unwrap()
+        .scan
+        .as_ref()
+        .map_or(0, |r| r.seq)
+        + 1;
+    scan::result(&levels, auto, seq, t.elapsed().as_millis() as u32)
 }
 
 fn dsp_thread(

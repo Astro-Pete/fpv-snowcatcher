@@ -164,7 +164,7 @@ impl Device {
             c.w32(lssi, (0x18 << 20) | rf18);
         }
         c.usb.trace_flush();
-        log::info!("retuned: ch {channel}, {bw_mhz} MHz");
+        log::debug!("retuned: ch {channel}, {bw_mhz} MHz");
         Ok(())
     }
 }

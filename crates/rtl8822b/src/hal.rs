@@ -436,7 +436,7 @@ impl<'a> Hal<'a> {
                 "spur cal: ch {channel} bw {bw}: spur measured (A {max_a}, B {max_b}); devourer would notch it (not ported)"
             );
         } else {
-            log::info!("spur cal: ch {channel} bw {bw}: below threshold (A {max_a}, B {max_b})");
+            log::debug!("spur cal: ch {channel} bw {bw}: below threshold (A {max_a}, B {max_b})");
         }
         Ok(())
     }
@@ -633,7 +633,7 @@ impl<'a> Hal<'a> {
         self.igi_toggle()?;
         self.spur_calibration(channel, bw)?;
         self.kfree_apply(channel)?;
-        log::info!("channel set: ch {channel} (central {cch}) bw {bw} (rf18 0x{rf18:05x})");
+        log::debug!("channel set: ch {channel} (central {cch}) bw {bw} (rf18 0x{rf18:05x})");
         Ok(())
     }
 

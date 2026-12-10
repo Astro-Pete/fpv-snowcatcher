@@ -64,6 +64,12 @@ enum Command {
         /// Also take the picture row by row (as the live view does) and check it adds up to each finished picture.
         #[arg(long)]
         check_lines: bool,
+        /// Also record the decoded picture as H.264 MP4 into this folder, as the live DVR does.
+        #[arg(long)]
+        record: Option<PathBuf>,
+        /// Recording quality: high, medium or low.
+        #[arg(long, default_value = "high")]
+        quality: String,
     },
     /// Compare two raw frame files (e.g. the Rust and C++ decoders' output of the same capture).
     Compare {
@@ -107,6 +113,8 @@ fn main() -> Result<()> {
             smooth,
             channel_filter,
             check_lines,
+            record,
+            quality,
         } => {
             let o = DecoderOpts {
                 fields: !woven,
@@ -125,6 +133,7 @@ fn main() -> Result<()> {
                 o,
                 FrontEndOpts { channel_filter },
                 check_lines,
+                record.as_deref().map(|d| (d, quality.as_str())),
             )
         }
         Command::Compare {
@@ -193,7 +202,23 @@ fn decode(
     o: DecoderOpts,
     fo: FrontEndOpts,
     check_lines: bool,
+    record: Option<(&Path, &str)>,
 ) -> Result<()> {
+    let recorder = match record {
+        Some((dir, q)) => {
+            let q = match q {
+                "high" => fpv_dvr::Quality::High,
+                "medium" => fpv_dvr::Quality::Medium,
+                "low" => fpv_dvr::Quality::Low,
+                _ => anyhow::bail!("quality: high, medium or low"),
+            };
+            Some(Arc::new(Mutex::new(
+                fpv_dvr::Recorder::start(dir, &format!("replay-{}", q.name()), q)
+                    .map_err(|e| anyhow::anyhow!(e))?,
+            )))
+        }
+        None => None,
+    };
     let meta = read_meta(path).ok();
     let fs = meta.as_ref().map_or(40e6, |m| m.sample_rate);
     let centre = meta.as_ref().and_then(centre_hz).unwrap_or(f64::NAN);
@@ -260,7 +285,20 @@ fn decode(
     let rows = Arc::new(Mutex::new((Vec::<u8>::new(), 0u64, 0u64, 0u64)));
     let sink = {
         let (size, writer, rows) = (size.clone(), writer.clone(), rows.clone());
+        let recorder = recorder.clone();
         Box::new(move |f: &Frame| {
+            if let Some(r) = &recorder {
+                // a replay runs faster than real time: wait for the encoder rather than drop pictures
+                loop {
+                    let before = r.lock().unwrap().stats().dropped;
+                    r.lock().unwrap().push(f.data, f.width, f.height);
+                    if r.lock().unwrap().stats().dropped == before {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(16));
+                }
+                std::thread::sleep(std::time::Duration::from_micros(15_000));
+            }
             if check_lines {
                 let mut r = rows.lock().unwrap();
                 r.1 += 1;
@@ -356,6 +394,26 @@ fn decode(
             0.0
         }
     );
+    drop(fe);
+    if let Some(r) = recorder {
+        let r = Arc::try_unwrap(r)
+            .ok()
+            .expect("recorder still shared")
+            .into_inner()
+            .unwrap();
+        let st = r.stop();
+        eprintln!(
+            "recorded {} pictures ({} dropped) into {} file(s), {:.1} MB: {}",
+            st.frames,
+            st.dropped,
+            st.files,
+            st.bytes as f64 / 1e6,
+            st.file.map(|p| p.display().to_string()).unwrap_or_default()
+        );
+        if let Some(e) = st.error {
+            eprintln!("recording error: {e}");
+        }
+    }
     if check_lines {
         let r = rows.lock().unwrap();
         eprintln!(

@@ -9,6 +9,7 @@ use rtl8822b::adapters::LinkSpeed;
 
 mod live;
 mod record;
+mod settings;
 
 #[derive(Parser)]
 #[command(version, about = "Analog FPV receiver and DVR for RTL8812BU adapters")]
@@ -23,6 +24,8 @@ enum Command {
     Probe,
     /// List the analog FPV bands and channels.
     Channels,
+    /// Scans the band and lists the channels with a signal (no window).
+    Scan,
     /// Times channel changes: starts on FROM, then switches to TO and back, reporting how long each takes to
     /// show a locked picture again (no window).
     TuneTest {
@@ -65,9 +68,8 @@ enum Command {
     },
     /// Live view, full screen on any display. Keys: F full screen, H overlay, arrows channel / band, Q quit.
     Live {
-        /// Channel to watch, e.g. R8.
-        #[arg(default_value = "R8")]
-        channel: String,
+        /// Channel to watch, e.g. R8 (default: the channel used last time).
+        channel: Option<String>,
         /// Fixed gain in dB.
         #[arg(long, default_value_t = 30)]
         gain_db: u32,
@@ -133,8 +135,12 @@ fn main() -> Result<()> {
             fullscreen,
             no_vsync,
         } => {
-            let c = Channel::parse(&channel)
-                .ok_or_else(|| anyhow::anyhow!("unknown channel {channel}"))?;
+            let c = match channel {
+                Some(ch) => Some(
+                    Channel::parse(&ch).ok_or_else(|| anyhow::anyhow!("unknown channel {ch}"))?,
+                ),
+                None => None,
+            };
             live::run(live::Options {
                 channel: c,
                 gain_db,
@@ -143,7 +149,96 @@ fn main() -> Result<()> {
             })
         }
         Command::TuneTest { from, to, rounds } => tune_test(&from, &to, rounds),
+        Command::Scan => scan_cmd(),
     }
+}
+
+fn scan_cmd() -> Result<()> {
+    use fpv_radio::{Live, LiveConfig, RadioState};
+    use std::time::{Duration, Instant};
+    let mut live = Live::start(
+        LiveConfig {
+            tx_mhz: 5658,
+            gain_db: 30,
+            decoder: fpv_dsp::decoder::DecoderOpts::default(),
+            frontend: fpv_dsp::frontend::FrontEndOpts {
+                channel_filter: true,
+            },
+            on_lines: None,
+        },
+        std::sync::Arc::new(|_: &fpv_dsp::decoder::Frame| {}),
+    );
+    let t0 = Instant::now();
+    while live.status().state != RadioState::Streaming {
+        anyhow::ensure!(
+            t0.elapsed() < Duration::from_secs(10),
+            "no stream: {:?}",
+            live.status().state
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for auto in [false, true] {
+        let seq = live.status().scan.map_or(0, |r| r.seq);
+        live.scan(auto);
+        let t = Instant::now();
+        let r = loop {
+            if let Some(r) = live.status().scan.filter(|r| r.seq > seq) {
+                break r;
+            }
+            anyhow::ensure!(t.elapsed() < Duration::from_secs(15), "scan timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        println!(
+            "{} in {} ms: best {}, tuned {}",
+            if auto { "auto tune" } else { "scan" },
+            r.millis,
+            r.best.map_or("none".into(), |c| c.to_string()),
+            r.tuned.map_or("-".into(), |c| c.to_string())
+        );
+        if !auto {
+            let mut v = r.channels.clone();
+            v.sort_by(|a, b| b.peak_db.total_cmp(&a.peak_db));
+            for c in v.iter().take(8) {
+                println!(
+                    "  {:>3} {} MHz {:5.1} dB (peak {:5.1}), moves {:4.1} dB{}",
+                    c.channel.to_string(),
+                    c.channel.mhz(),
+                    c.level_db,
+                    c.peak_db,
+                    c.spread_db,
+                    if c.video_like() {
+                        "  <- video-like"
+                    } else if c.busy() {
+                        "  (bursty: Wi-Fi?)"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            let quiet: Vec<f32> = v[8..].iter().map(|c| c.peak_db).collect();
+            println!(
+                "  the other {} channels: {:.1} .. {:.1} dB",
+                quiet.len(),
+                quiet.iter().cloned().fold(f32::MAX, f32::min),
+                quiet.iter().cloned().fold(f32::MIN, f32::max)
+            );
+        }
+    }
+    // after the auto tune: is there a picture?
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(3) && live.status().decoder.lock_recent < 0.9 {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let st = live.status();
+    println!(
+        "after auto tune: {} MHz, lock {:.2} after {:.0} ms, colour {}",
+        st.tx_mhz,
+        st.decoder.lock_recent,
+        t.elapsed().as_secs_f64() * 1e3,
+        st.decoder.colour
+    );
+    live.stop();
+    Ok(())
 }
 
 fn tune_test(from: &str, to: &str, rounds: u32) -> Result<()> {
