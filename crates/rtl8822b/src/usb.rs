@@ -41,6 +41,16 @@ pub enum UsbError {
 
 pub type Result<T> = std::result::Result<T, UsbError>;
 
+/// The outcome of asking the adapter to move from USB 2 to USB 3 (wifi-sdr `Usb3Switch`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Usb3Switch {
+    NotNeeded,
+    Unsupported,
+    AlreadyTried,
+    Requested,
+    Failed,
+}
+
 /// Opening or claiming failed. On Windows nusb says "incompatible driver" when the adapter still has Realtek's
 /// Wi-Fi driver rather than WinUSB.
 fn busy<E: std::fmt::Display>(e: E) -> UsbError {
@@ -99,8 +109,85 @@ pub struct Usb {
 
 impl Usb {
     /// Opens the first supported adapter (or `vid:pid`), resets it (devourer default) and claims its vendor
-    /// interface.
+    /// interface. An adapter on USB 2 is asked to switch to USB 3 (it starts on USB 2 after plugging in, and only
+    /// Realtek's own driver, or this, moves it): it drops off the bus and comes back as a USB 3 device, which is
+    /// then opened. `RTL8822B_NO_USB3_SWITCH` turns that off.
     pub fn open(want: Option<(u16, u16)>) -> Result<Self> {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        // asked at most twice a run (plain, then forced): on a port without USB 3 lines it would bounce for ever
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        let u = Self::open_once(want)?;
+        if u.superspeed || std::env::var_os("RTL8822B_NO_USB3_SWITCH").is_some() {
+            return Ok(u);
+        }
+        let n = ASKED.fetch_add(1, Ordering::Relaxed);
+        if n >= 2 {
+            return Ok(u);
+        }
+        let r = u.request_usb3(n == 1);
+        log::info!("usb: on USB 2, asked to switch to USB 3: {r:?}");
+        let r = if r == Usb3Switch::AlreadyTried {
+            ASKED.store(2, Ordering::Relaxed);
+            let r = u.request_usb3(true);
+            log::info!("usb: switch to USB 3 (forced): {r:?}");
+            r
+        } else {
+            r
+        };
+        if r != Usb3Switch::Requested {
+            return Ok(u);
+        }
+        drop(u);
+        // it comes back on a new port number; some controllers take well over 4 s (PlayRX waits up to 12 s)
+        let t0 = std::time::Instant::now();
+        std::thread::sleep(Duration::from_millis(1500));
+        loop {
+            match Self::open_once(want) {
+                Ok(u) => {
+                    log::info!(
+                        "usb: back after {} ms, {}",
+                        t0.elapsed().as_millis(),
+                        if u.superspeed { "USB 3" } else { "still USB 2" }
+                    );
+                    return Ok(u);
+                }
+                Err(e) if t0.elapsed() > Duration::from_secs(12) => return Err(e),
+                Err(_) => std::thread::sleep(Duration::from_millis(500)),
+            }
+        }
+    }
+
+    /// The USB 2 -> 3 switch: wifi-sdr `usbmode.cpp` `switch_mode` (halmac set_usb_mode_88xx: PAD_CTRL2
+    /// USB23_SW_MODE = 2, plus rtw88's 0x10C3 write), then NO_PDN_CHIPOFF, after which the chip disconnects.
+    fn request_usb3(&self, force: bool) -> Usb3Switch {
+        let go = || -> Result<Usb3Switch> {
+            if self.r8(0xff)? == 0x20 {
+                return Ok(Usb3Switch::NotNeeded); // (0x20: running at USB 3)
+            }
+            let mut pad = self.r32(0xc4)?;
+            if pad & ((3 << 18) | (1 << 20)) == 0 {
+                return Ok(Usb3Switch::Unsupported); // USB23_SW_MODE / USB3_USB2_TRANSITION
+            }
+            if (pad >> 18) & 3 == 2 && !force {
+                return Ok(Usb3Switch::AlreadyTried);
+            }
+            self.w8(0x10c3, self.r8(0x10c3)? & !1);
+            pad = (pad & !(3 << 18)) | (2 << 18) | (1 << 16); // mode U3, RSM_EN
+            self.w32(0xc4, pad);
+            self.w8(0xc5, 4);
+            self.w16(0x04, self.r16(0x04)? | (1 << 9)); // SYS_PW_CTRL: APFM_OFFMAC
+            std::thread::sleep(Duration::from_millis(1));
+            pad = self.r32(0xc4)?;
+            self.w32(0xc4, pad | (1 << 17)); // NO_PDN_CHIPOFF: the device disconnects (may not complete)
+            Ok(Usb3Switch::Requested)
+        };
+        go().unwrap_or_else(|e| {
+            log::warn!("usb: USB 3 switch failed: {e}");
+            Usb3Switch::Failed
+        })
+    }
+
+    fn open_once(want: Option<(u16, u16)>) -> Result<Self> {
         let find = |port: Option<&(String, Vec<u8>)>| -> Result<Option<nusb::DeviceInfo>> {
             Ok(nusb::list_devices().wait().map_err(usb)?.find(|d| {
                 let id_ok = match want {
