@@ -3,8 +3,10 @@
 Two kinds of firmware are involved.
 
 1. **Realtek RTL8822B Wi-Fi firmware** (`rtw8822b_fw.bin`). Realtek's binary, loaded into the chip at start-up.
-   It is not GPL, so it is not committed. Plan: load it at runtime from a user-supplied or downloaded copy of the
-   linux-firmware file `rtw88/rtw8822b_fw.bin`, which comes with Realtek's redistribution licence. Decide before release.
+   It is not GPL, so it is not committed. The build scripts download **v30.20.0** from linux-firmware, pinned to
+   commit `a50c068b` (sha256 `a72da690…`): the streamer below is matched to this exact build, and linux-firmware has
+   since published a newer one. Realtek's licence (`LICENSES/LICENCE.rtlwifi-firmware.txt` in linux-firmware) allows
+   redistributing it unmodified with its notice, so the ready-made Windows download includes it and the licence.
 
 2. **On-chip streamer programs** (wifi-sdr `src/fw/stream8822b.S` and friends). Small MIPS16e2 programs, GPL-2.0-only.
    They keep the logic-analyser ring running and ship each bank over USB. `streamer/` holds the source

@@ -14,7 +14,9 @@ APP_NAME="FPV_Snowcatcher"
 APP="$ROOT/dist/$APP_NAME.app"
 BIN=fpv-snowcatcher
 FW="$ROOT/firmware/rtw8822b_fw.bin"
-FW_URL="https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/rtw88/rtw8822b_fw.bin"
+# Firmware v30.20.0, pinned to the linux-firmware commit that added it: the on-chip streamer is matched to this
+# exact build, and linux-firmware has since moved on to a newer one.
+FW_URL="https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/rtw88/rtw8822b_fw.bin?id=a50c068b4977be0845596e8294b47199ed2c5e2b"
 FW_SHA256="a72da690597bfa99d8eb6fc2ab090d18d8ad92ac2befd35db1c9e3662d8d8418"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 

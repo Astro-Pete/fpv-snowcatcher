@@ -42,6 +42,11 @@ WinUSB driver, USB 3, every feature and troubleshooting.
 |---|---|
 | ![Recording with the REC indicator](docs/user-guide/assets/recording.jpg) | ![Full-screen picture only](docs/user-guide/assets/full-screen.jpg) |
 
+<p align="center">
+  <img src="docs/user-guide/assets/scan.jpg" width="640" alt="The channel scan grid, with Wi-Fi networks marked"><br>
+  <i>Scan: all 48 channels in about 1.2 s. Wi-Fi networks on the same frequencies are marked "Wi-Fi?".</i>
+</p>
+
 ## What you need
 
 - **An RTL8812BU adapter**, with both aerials fitted:
@@ -64,11 +69,30 @@ Want to check your adapter first? The [kepyur web app](https://gilankpam.github.
 
 ## Install
 
-The app is built from source. The build scripts download the adapter's Realtek firmware from
-[linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) and check its
-checksum; it is Realtek's, not GPL, so it is not kept in this repository.
+### Windows: ready-made download
 
-### macOS
+1. Download **FPV_Snowcatcher-…-windows-x64.zip** from the
+   [latest release](https://github.com/Astro-Pete/fpv-snowcatcher/releases/latest) and unzip it, e.g. to
+   `C:\FPV_Snowcatcher`.
+2. Give the adapter the **WinUSB** driver, once. Either:
+   - use [Zadig](https://zadig.akeo.ie): Options > List All Devices, pick the adapter (2357 0138 for the T3U Plus),
+     choose WinUSB, Replace Driver; or
+   - accept the driver install when installing [PlayRX](https://github.com/scerstt/PlayRX/releases/tag/v0.9.3.43).
+
+   While it has WinUSB the adapter no longer works as Wi-Fi on that PC (undo it in Device Manager).
+3. Plug the adapter into a **USB 3** port, power the drone and double-click `fpv-snowcatcher.exe`. If SmartScreen
+   warns about an unrecognised app: **More info**, then **Run anyway**.
+
+The zip includes the adapter's Realtek firmware, redistributed unmodified under Realtek's licence (included with it;
+it is not covered by the GPL), a README and the user guide.
+
+### Building from source
+
+The build scripts download the adapter's Realtek firmware from
+[linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) and check its
+checksum; it is not kept in this repository.
+
+#### macOS
 
 Needs [Rust](https://rustup.rs) and the Xcode command line tools (`xcode-select --install`).
 
@@ -78,17 +102,12 @@ cd fpv-snowcatcher
 scripts/build-macos-app.sh --install    # builds FPV_Snowcatcher.app into /Applications
 ```
 
-### Windows 10 / 11
+#### Windows 10 / 11
 
 1. Install [Rust](https://rustup.rs) and the
    [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with
    **Desktop development with C++**, then restart.
-2. Give the adapter the **WinUSB** driver, once. Either:
-   - use [Zadig](https://zadig.akeo.ie): Options > List All Devices, pick the adapter (2357 0138 for the T3U Plus),
-     choose WinUSB, Replace Driver; or
-   - accept the driver install when installing [PlayRX](https://github.com/scerstt/PlayRX/releases/tag/v0.9.3.43).
-
-   While it has WinUSB the adapter no longer works as Wi-Fi on that PC (undo it in Device Manager).
+2. Give the adapter the WinUSB driver (step 2 above).
 3. Download this repository (**Code > Download ZIP**, or `git clone`), then double-click **`build-windows.cmd`**.
 4. Run `dist\FPV_Snowcatcher\fpv-snowcatcher.exe`.
 
