@@ -10,8 +10,8 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_11_0,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
-    ID3D11DeviceContext, ID3D11Texture2D,
+    D3D11_BOX, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_DEFAULT, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC,
@@ -39,9 +39,12 @@ struct Picture {
     rgba: Vec<u8>,
     width: usize,
     height: usize,
-    /// Rows came since the last present.
-    new: bool,
+    /// Rows written since the window last took them (y0 >= y1: none).
+    dirty: (usize, usize),
 }
+
+/// The window presents at most this often (the display's rate; tearing allowed, so not tied to its refresh).
+const PRESENT_EVERY: Duration = Duration::from_micros(16_600);
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
@@ -54,7 +57,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
 }
 
 struct Gpu {
+    dev: ID3D11Device,
     ctx: ID3D11DeviceContext,
+    /// The picture on the graphics card: new rows go into it as they come; each present copies it whole into the
+    /// back buffer (a flip-discard back buffer keeps nothing between presents).
+    tex: ID3D11Texture2D,
     sc: IDXGISwapChain1,
     wait: windows::Win32::Foundation::HANDLE,
     tearing: bool,
@@ -128,8 +135,11 @@ impl Gpu {
             log::info!(
                 "d3d11: {w}x{h} flip-discard swap chain, tearing {tearing}, one frame queued"
             );
+            let tex = make_tex(&dev, w, h)?;
             Ok(Self {
+                dev,
                 ctx,
+                tex,
                 sc,
                 wait,
                 tearing,
@@ -140,27 +150,10 @@ impl Gpu {
     }
 
     /// Copy the picture into the back buffer and present it, not waiting for the display.
-    fn present(&mut self, p: &Picture) -> Result<()> {
+    fn present(&mut self) -> Result<()> {
         unsafe {
-            if (p.width, p.height) != self.size {
-                self.sc.ResizeBuffers(
-                    2,
-                    p.width as u32,
-                    p.height as u32,
-                    DXGI_FORMAT_R8G8B8A8_UNORM,
-                    self.flags,
-                )?;
-                self.size = (p.width, p.height);
-            }
             let bb: ID3D11Texture2D = self.sc.GetBuffer(0)?;
-            self.ctx.UpdateSubresource(
-                &bb,
-                0,
-                None,
-                p.rgba.as_ptr().cast(),
-                (p.width * 4) as u32,
-                0,
-            );
+            self.ctx.CopyResource(&bb, &self.tex);
             drop(bb);
             let flags = if self.tearing {
                 DXGI_PRESENT_ALLOW_TEARING
@@ -173,6 +166,62 @@ impl Gpu {
     }
 }
 
+impl Gpu {
+    /// Rows `y0..y1` of `rgba` (a whole `w` x `h` picture) into the picture texture.
+    fn upload(&mut self, rgba: &[u8], w: usize, h: usize, (y0, y1): (usize, usize)) -> Result<()> {
+        unsafe {
+            if (w, h) != self.size {
+                self.sc.ResizeBuffers(
+                    2,
+                    w as u32,
+                    h as u32,
+                    DXGI_FORMAT_R8G8B8A8_UNORM,
+                    self.flags,
+                )?;
+                self.tex = make_tex(&self.dev, w, h)?;
+                self.size = (w, h);
+            }
+            let rowb = w * 4;
+            let b = D3D11_BOX {
+                left: 0,
+                top: y0 as u32,
+                front: 0,
+                right: w as u32,
+                bottom: y1 as u32,
+                back: 1,
+            };
+            self.ctx.UpdateSubresource(
+                &self.tex,
+                0,
+                Some(&b),
+                rgba[y0 * rowb..].as_ptr().cast(),
+                rowb as u32,
+                0,
+            );
+        }
+        Ok(())
+    }
+}
+
+fn make_tex(dev: &ID3D11Device, w: usize, h: usize) -> Result<ID3D11Texture2D> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: w as u32,
+        Height: h as u32,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DEFAULT,
+        ..Default::default()
+    };
+    let mut tex = None;
+    unsafe { dev.CreateTexture2D(&desc, None, Some(&mut tex))? };
+    tex.context("no picture texture")
+}
+
 pub fn window_test(tx_mhz: u32, seconds: u64) -> Result<()> {
     let pic = Arc::new(Mutex::new(Picture::default()));
     let on_lines = {
@@ -183,10 +232,15 @@ pub fn window_test(tx_mhz: u32, seconds: u64) -> Result<()> {
             if p.rgba.len() != l.data.len() || p.width != l.width {
                 p.rgba = l.data.to_vec();
                 (p.width, p.height) = (l.width, l.height);
+                p.dirty = (0, l.height);
             } else {
                 p.rgba[l.y0 * rowb..l.y1 * rowb].copy_from_slice(&l.data[l.y0 * rowb..l.y1 * rowb]);
+                p.dirty = if p.dirty.0 >= p.dirty.1 {
+                    (l.y0, l.y1)
+                } else {
+                    (p.dirty.0.min(l.y0), p.dirty.1.max(l.y1))
+                };
             }
-            p.new = true;
         })
     };
     let mut live = Live::start(
@@ -246,6 +300,9 @@ fn run_window(live: &Live, pic: &Mutex<Picture>, seconds: u64) -> Result<()> {
         let mut gpu = Gpu::new(hwnd, 720, 480)?;
         let mut from: Option<(Instant, LiveStatus)> = None;
         let mut presents = 0u64;
+        // the rows taken from the decoder's picture, so its lock is held only for the copy
+        let mut local: Vec<u8> = Vec::new();
+        let (mut unshown, mut last_present) = (false, Instant::now());
         let mut next_log = Instant::now() + Duration::from_secs(10);
         let mut msg = MSG::default();
         'run: loop {
@@ -256,19 +313,38 @@ fn run_window(live: &Live, pic: &Mutex<Picture>, seconds: u64) -> Result<()> {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            // a free back buffer (at most one frame queued), or 4 ms: then new rows, if any, go up
-            WaitForSingleObjectEx(gpu.wait, 4, true);
+            // a free back buffer (at most one frame queued), or 2 ms: then new rows, if any, go up
+            WaitForSingleObjectEx(gpu.wait, 2, true);
             let st = live.status();
             if from.is_none() && st.state == RadioState::Streaming {
                 from = Some((Instant::now(), st.clone()));
             }
-            {
+            let taken = {
                 let mut p = pic.lock().unwrap();
-                if p.new && p.width > 0 {
-                    p.new = false;
-                    gpu.present(&p)?;
-                    presents += 1;
+                let (y0, y1) = p.dirty;
+                if y0 < y1 && p.width > 0 {
+                    let rowb = p.width * 4;
+                    if local.len() != p.rgba.len() {
+                        local = p.rgba.clone();
+                    } else {
+                        local[y0 * rowb..y1 * rowb].copy_from_slice(&p.rgba[y0 * rowb..y1 * rowb]);
+                    }
+                    p.dirty = (0, 0);
+                    Some((p.width, p.height, y0, y1))
+                } else {
+                    None
                 }
+            };
+            if let Some((w, h, y0, y1)) = taken {
+                gpu.upload(&local, w, h, (y0, y1))?;
+                unshown = true;
+            }
+            // at most one present a display refresh: each copies the whole picture and goes to the screen
+            if unshown && last_present.elapsed() >= PRESENT_EVERY {
+                gpu.present()?;
+                presents += 1;
+                unshown = false;
+                last_present = Instant::now();
             }
             if Instant::now() >= next_log {
                 next_log += Duration::from_secs(10);
