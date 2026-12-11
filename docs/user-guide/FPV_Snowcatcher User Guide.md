@@ -2,8 +2,13 @@
 File: FPV_Snowcatcher User Guide.md
 Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_user_guide_pdf.py builds it)
 Created: 2026-12-11 15:20 (UTC)
-Last modified: 2026-12-11 19:40 (UTC)
+Last modified: 2026-12-11 22:15 (UTC)
 Change log:
+  2026-12-11 22:15 - Still weave (7.5 and 7.13)
+  2026-12-11 21:50 - Clean OSD colour (7.5 and 7.12)
+  2026-12-11 21:30 - Noise reduction (7.5 and 7.11); key M shows or hides the signal meter
+  2026-12-11 21:00 - Spectrum analyser (7.8), signal meter (7.9) and low-signal alarm (7.10); key G; settings row
+  2026-12-11 20:30 - Two-antenna diversity (7.7), the Antennas setting and the overlay's antenna figures
   2026-12-11 19:40 - Version 0.2: picture adjustments and black and white, screenshots, the settings panel (7.5),
                      auto-record and pre-record (10.4, 10.5), keep awake; keys and settings file updated
   2026-12-11 16:50 - Section 5.1: the ready-made Mac download (universal app) and the Open Anyway step; 5.x renumbered
@@ -286,12 +291,14 @@ The **status overlay** (top left) shows how the reception is going:
 
 | Line | Meaning |
 |---|---|
-| R8 5917 MHz, chip 5910 MHz (carrier +6.78 MHz), gain 30 dB | The channel; where the adapter is tuned (just beside the channel, as the chip needs); where the drone's signal was found; the receiver's gain |
+| R8 5917 MHz, chip 5910 MHz (carrier +6.78 MHz), gain 30 dB, antennas both (50% / 50%) | The channel; where the adapter is tuned (just beside the channel, as the chip needs); where the drone's signal was found; the receiver's gain; how much each antenna is contributing (section 7.7) |
 | NTSC lock 96%, colour on, 60 fps, line age 0.2 ms | The video standard found; the share of picture lines locked (about 96% is a perfect signal); colour; pictures a second; how fresh the newest line is |
 | signal -7.4 dBFS, drops 0 (queue 0), restarts 0 | Signal strength (about -45 is nothing at all, above -40 is a usable picture); data dropped inside the app; stream restarts |
 | R record, P screenshot ... | The keys (section 7.3) |
 
-The **control bar** (bottom) has the Record button, the recording quality, the screenshot button (📷), the recording folder with its free space, Scan, Auto tune, the channel with its arrows, and **⚙ Settings** (section 7.5).
+The **signal meter** (top right) shows how far the drone's signal stands above the noise, with the last 30 seconds under it (section 7.9).
+
+The **control bar** (bottom) has the Record button, the recording quality, the screenshot button (📷), the recording folder with its free space, Scan, Spectrum, Auto tune, the channel with its arrows, and **⚙ Settings** (section 7.5).
 
 While there is a picture, and for a minute after it goes, the app keeps the display and the computer from going to sleep, so the screen never blanks mid-flight. It also stays awake while recording.
 
@@ -316,6 +323,8 @@ Press **F** (or F11) for full screen, and **Esc** or F to leave it. On a TV:
 | P | Save a screenshot (section 7.6) |
 | C | Black and white on or off |
 | O | Open or close the settings (section 7.5) |
+| G | Open or close the spectrum (section 7.8) |
+| M | Show or hide the signal meter (section 7.9) |
 | S | Scan all channels (section 9) |
 | A | Auto tune to a strong signal (section 9) |
 | F or F11 | Full screen on or off (Esc leaves it, or closes an open panel) |
@@ -346,8 +355,13 @@ Click **⚙ Settings** in the control bar, or press **O**. Changes take effect a
 | Smooth scaling | On: the picture is smoothed as it is enlarged to the window. Off: sharp, blocky pixels |
 | Sparkle repair | Patches over the white and black specks a weak signal gives. On by default |
 | Adaptive comb | Cleaner OSD text and horizons, for a little more processor time. Off by default |
+| Clean OSD colour | Removes the coloured fringes beside OSD text (section 7.12). On by default |
+| Noise reduction | Calms the noise in still parts of the picture (section 7.11). On by default |
 | Smooth lines | Fills in the lines between each field along edges, so slopes don't look stepped. On by default |
+| Still weave | With smooth lines: full detail from top to bottom where nothing moves (section 7.13). On by default |
 | Gain | The receiver's gain, 0–48 dB (30 by default). Lower it if a quad very close by gives a torn or noisy picture; raise it for more range. The picture returns about a tenth of a second after a change |
+| Antennas | Both (the default), or the 1st or 2nd alone (section 7.7) |
+| Signal alarm | Beep when the signal gets weak, and the level it sounds at (section 7.10) |
 | Auto-record | Section 10.4 |
 | Pre-record | Section 10.5 |
 | Screenshots | PNG (exact) or JPG (smaller) |
@@ -355,6 +369,69 @@ Click **⚙ Settings** in the control bar, or press **O**. Changes take effect a
 ### 7.6 Screenshots
 
 Press **P** or click **📷** to save the picture as it is shown, with your picture adjustments, into the recording folder. Screenshots are named like recordings, for example `FPV_2026-12-11_14-11-05_R8.png`, and are saved at the 4:3 shape the camera sends: 640 × 480 for NTSC, 768 × 576 for PAL.
+
+### 7.7 Two Antennas (Diversity)
+
+The adapter has two receivers, one for each of its antennas, and both arrive in the same data. With **Antennas: Both** (the default) the app combines them, like diversity goggles, but finer: rather than switching to the better antenna, it adds the two together, each weighted by how much signal it has.
+
+- **Same signal on both:** the noise in each is independent, so the combined picture is cleaner, roughly as if the signal were twice as strong. On a recording with noise added to imitate a distant drone, one antenna alone lost the picture while both together kept 92% of it locked.
+- **One antenna fading:** behind a wall, or with the drone where one antenna is weak, that antenna's weight drops towards zero and the other carries the picture.
+- **The overlay** shows each antenna's share, e.g. "antennas both (50% / 50%)". A share that stays near 0% means that antenna isn't picking anything up.
+
+It needs no extra USB data and about 5–10% of one processor core. Choose **1st** or **2nd** in the settings to use one antenna alone, for example to compare them.
+
+Adapters with two separate external antennas, such as the TP-Link Archer T4U, gain the most, especially with the antennas pointing different ways. With the two antennas close together, as inside a single antenna housing, it mainly helps with noise rather than fades.
+
+### 7.8 Spectrum (G)
+
+Click **Spectrum** in the control bar, or press **G**, to see the radio signals the adapter hears. It has two views:
+
+- **Live:** the 40 MHz around the current channel, updated ten times a second. The drone's video shows as a broad hump, marked **video** underneath; the channels in view are marked with dashed lines, the tuned one in yellow. Use it to see another pilot on a neighbouring channel, or Wi-Fi spilling over.
+- **Whole band:** every channel from 5630 to 5960 MHz, from the last scan, in dB above the noise. Peaks are named with the nearest channel. **Scan now** runs a new scan; the picture pauses for about a second and a half while it does. Video transmitters show as steady humps about 10–20 MHz wide; Wi-Fi shows as wide, ragged blocks, often 20, 40 or 80 MHz wide.
+
+The panel also shows how far the video stands above the noise, as the meter does.
+
+### 7.9 Signal Meter
+
+The meter at the top right shows the video's **signal to noise**: how far the drone's signal stands above the background noise, in dB. Unlike the dBFS figure in the overlay, it doesn't change with the gain, so it tells you directly how close the picture is to breaking up:
+
+| Signal to noise | Colour | The picture |
+|---|---|---|
+| 15 dB and more | Green | Clean |
+| 9 to 15 dB | Amber | Getting noisy; it starts to sparkle under about 12 dB |
+| Under 9 dB | Red | Close to breaking up; it is lost under about 5 dB |
+
+The white mark on the bar is the alarm level (section 7.10). The graph under it shows the last 30 seconds, so you can see a fade coming as you fly away. Press **M** to hide or show the meter on its own; it also hides with the overlay (H). It comes back while the alarm is sounding.
+
+### 7.10 Low-Signal Alarm
+
+Turn on **Beep when the signal gets weak** in the settings, and set the level it sounds at (9 dB by default; **Test** plays the beep). When the signal falls under that level the app beeps once a second and flashes **LOW SIGNAL** with a red border: a warning to turn back before the picture breaks up.
+
+- It only sounds after the signal has been good (3 dB above the level for 2 seconds), so it doesn't go off while the drone is still being switched on or carried out.
+- It beeps at most 10 times, then stays quiet until the signal is good again.
+- A signal that disappears completely counts as weak; a radio that has stopped (for example while scanning) doesn't.
+
+It uses the system's alert sound, so the computer's volume must be up.
+
+### 7.11 Noise Reduction
+
+With **Noise reduction** on (the default), each new picture is compared with the one before. Where a part of the picture hasn't moved, such as the OSD text, the sky or a quad sitting on the ground, the two are blended, so the snow averages out over several pictures. Where something has moved, the new picture is shown as it is, so moving things don't leave trails. The app measures the picture's own noise as it goes and sets the limits from it. It adds no delay: only pictures already shown are used.
+
+It works best on a picture that is a little snowy. On a recording with light noise added, it cut the flicker between pictures to about 40%. On a very snowy picture it does less, because most of the noise is too large to tell from movement; black and white (C) helps more there. It costs about 4% of one processor core. It ports PlayRX's denoise.
+
+### 7.12 Clean OSD Colour
+
+Analog video carries colour at much lower detail than brightness, so real colour can't change within a few pixels. The pink and green fringes either side of OSD text (white letters with a black outline) are the letters' sharp edges being mistaken for colour. With **Clean OSD colour** on (the default), wherever the brightness jumps from near black to near white within a few pixels, the colour there fades out, so the letters come out clean black and white. Colour elsewhere is untouched.
+
+On a recording of the Mobula6's OSD, it halved the false colour around the text. It adds no delay and costs about 3–4% of one processor core. It ports PlayRX's clean edge colour.
+
+### 7.13 Still Weave
+
+An analog camera sends each picture as two fields: one with the odd lines, one with the even lines, a 60th (NTSC) or 50th (PAL) of a second apart. The app shows every field as soon as it arrives, for the lowest delay, and **Smooth lines** fills in the lines between from the lines above and below. Filling in can't add detail, so thin horizontal strokes, like the tops of OSD letters, come out a little soft.
+
+With **Still weave** on (the default, with smooth lines), the app checks each part of the picture for movement against the same field a picture earlier. Where nothing has moved, the lines between are the other field's real lines instead, so OSD text and a still scene get their full detail from top to bottom. Where something moves, the lines are filled in as before, so moving edges never break up into combs. A sharp edge that wobbles by a fraction of a pixel, as analog edges do, isn't counted as movement.
+
+It adds no delay and costs about 1.5% of one processor core. It ports PlayRX's still weave.
 
 ---
 
@@ -553,6 +630,12 @@ FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects a
 - Screenshots as PNG or JPG (P).
 - A settings panel (O): the picture, smooth or sharp scaling, the decoding switches and the gain, all changed while the picture runs and remembered.
 - Auto-record and a pre-record buffer of up to 30 seconds.
+- Two-antenna diversity: both of the adapter's antennas combined (Antennas in the settings).
+- A spectrum analyser (G): the channels around this one live, or the whole band from a scan.
+- A signal meter with the last 30 seconds (M shows or hides it), and a low-signal alarm.
+- Noise reduction: still parts of the picture calmed over several pictures, with no trails or delay.
+- Clean OSD colour: no more coloured fringes beside the OSD text.
+- Still weave: full detail from top to bottom on OSD text and anything else holding still.
 - The display and the computer stay awake while there is a picture.
 
 ### 16.2 Version 0.1

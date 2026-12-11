@@ -25,6 +25,14 @@ Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core
 - **Screenshots** (📷 or P) as PNG or JPG, at 4:3, into the recording folder.
 - **Auto-record**: starts when a steady picture appears and stops 5 s after it goes.
 - **Pre-record**: keeps the last 5, 10 or 30 s, so a recording starts from before you pressed R.
+- **Two-antenna diversity**: both of the adapter's antennas combined, each weighted by its signal, for a cleaner picture at range (Antennas in the settings).
+- **Spectrum analyser** (Spectrum or G): the 40 MHz around the channel live, or the whole band from a scan, with the channels marked.
+- **Signal meter**: the video's signal to noise, green, amber or red, with its last 30 seconds.
+- **Low-signal alarm** (in the settings): beeps and flashes LOW SIGNAL when the signal falls under a level you set, after it has been good.
+- **Noise reduction** (on by default, in the settings): still parts of the picture calmed over several pictures, with no trails or delay. A port of PlayRX's denoise.
+- **Clean OSD colour** (on by default, in the settings): the pink and green fringes beside OSD text removed. A port of PlayRX's clean edge colour.
+- **Still weave** (on by default, in the settings): where nothing moves, the lines between each field's are the other field's real lines, for full detail on OSD text. A port of PlayRX's still weave.
+- **M** shows or hides the signal meter.
 - **Keeps the display awake** while there is a picture.
 
 ### In 0.1.1

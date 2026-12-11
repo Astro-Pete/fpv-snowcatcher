@@ -58,6 +58,15 @@ enum Command {
         /// Smooth lines: edge-based interpolation instead of doubled lines.
         #[arg(long)]
         smooth: bool,
+        /// Noise reduction: still parts blended with the last picture.
+        #[arg(long)]
+        denoise: bool,
+        /// Clean colour at sharp edges (OSD text).
+        #[arg(long)]
+        edge_colour: bool,
+        /// Still weave (with --smooth): the other field's real line where nothing moved.
+        #[arg(long)]
+        still_weave: bool,
         /// Channel filter: +-7 MHz around the carrier before the discriminator.
         #[arg(long)]
         channel_filter: bool,
@@ -80,6 +89,17 @@ enum Command {
         /// Recording quality: high, medium or low.
         #[arg(long, default_value = "high")]
         quality: String,
+        /// The second antenna's capture (`record --path-b` writes `<name>-b.cs16`): the two are combined as the
+        /// live engine does (antenna diversity).
+        #[arg(long)]
+        path_b: Option<PathBuf>,
+        /// With --path-b: which antenna to use: a, b or both.
+        #[arg(long, default_value = "both")]
+        antennas: String,
+        /// Add independent noise to each antenna (standard deviation per I and Q, in 12-bit sample units): a weak
+        /// signal from a strong capture.
+        #[arg(long, default_value_t = 0.0)]
+        noise: f32,
     },
     /// Fill in the samples the chip's capture failed to write (wsdr::Holes, as the live stream does), into a new
     /// capture. For captures recorded before the stream did this itself.
@@ -124,6 +144,9 @@ fn main() -> Result<()> {
             repair,
             adaptive_comb,
             smooth,
+            denoise,
+            edge_colour,
+            still_weave,
             channel_filter,
             check_lines,
             two_core,
@@ -131,13 +154,25 @@ fn main() -> Result<()> {
             lose_unmarked,
             record,
             quality,
+            path_b,
+            antennas,
+            noise,
         } => {
+            let ant = match antennas.as_str() {
+                "a" => fpv_dsp::Antennas::A,
+                "b" => fpv_dsp::Antennas::B,
+                "both" => fpv_dsp::Antennas::Both,
+                _ => anyhow::bail!("antennas: a, b or both"),
+            };
             let o = DecoderOpts {
                 fields: !woven,
                 comb_luma: !classic,
                 repair,
                 adaptive_comb,
                 smooth_lines: smooth,
+                denoise,
+                edge_colour,
+                still_weave,
                 ..DecoderOpts::default()
             };
             decode(
@@ -151,6 +186,7 @@ fn main() -> Result<()> {
                 (check_lines, two_core),
                 (lose, lose_unmarked),
                 record.as_deref().map(|d| (d, quality.as_str())),
+                (path_b.as_deref(), ant, noise),
             )
         }
         Command::Mend { capture, out } => mend(&capture, &out),
@@ -222,6 +258,7 @@ fn decode(
     (check_lines, two_core): (bool, bool),
     (lose, lose_unmarked): (f64, bool),
     record: Option<(&Path, &str)>,
+    (path_b, antennas, noise): (Option<&Path>, fpv_dsp::Antennas, f32),
 ) -> Result<()> {
     let recorder = match record {
         Some((dir, q)) => {
@@ -362,6 +399,33 @@ fn decode(
     };
     let mut r = open()?;
     let (mut block, mut dbuf, mut bad) = (Vec::new(), Vec::new(), Vec::new());
+    // the second antenna, combined before demodulation
+    let mut rb = match path_b {
+        Some(p) => {
+            let mut r = Cs16Reader::open(p)?.with_scale(1.0 / 16.0);
+            r.seek_samples((start * fs) as u64)?;
+            Some(r)
+        }
+        None => None,
+    };
+    let mut comb = fpv_dsp::Combiner::new(antennas);
+    let mut block_b: Vec<fpv_dsp::Cf32> = Vec::new();
+    let mut nrng = 0x9E37_79B9_7F4A_7C15u64;
+    let mut gauss = move || -> f32 {
+        let mut s = 0.0;
+        for _ in 0..4 {
+            nrng ^= nrng << 13;
+            nrng ^= nrng >> 7;
+            nrng ^= nrng << 17;
+            s += (nrng >> 40) as f32 / (1u64 << 24) as f32 - 0.5;
+        }
+        s * 1.732
+    };
+    let (mut share_b, mut n_share) = (0f64, 0u64);
+    let mut t_comb = 0f64;
+    // the signal to noise, as the live meter measures it
+    let mut snr_psd = Psd::new(512);
+    let mut n_blocks = 0u64;
     const BANK: usize = 8192;
     let p_lose = lose * BANK as f64 / fs;
     let mut rng = 0x2545_F491_4F6C_DD1Du64;
@@ -376,6 +440,27 @@ fn decode(
         if n == 0 {
             break;
         }
+        if noise > 0.0 {
+            for x in &mut block[..n] {
+                *x += fpv_dsp::Cf32::new(gauss(), gauss()) * noise;
+            }
+        }
+        if let Some(rb) = &mut rb {
+            if rb.read_block(&mut block_b, n)? < n {
+                break;
+            }
+            if noise > 0.0 {
+                for x in &mut block_b[..n] {
+                    *x += fpv_dsp::Cf32::new(gauss(), gauss()) * noise;
+                }
+            }
+            let a = block[..n].to_vec();
+            let tc = Instant::now();
+            comb.combine(&a, &block_b[..n], &mut block[..n]);
+            t_comb += tc.elapsed().as_secs_f64();
+            share_b += f64::from(comb.stats().share_b);
+            n_share += 1;
+        }
         rng ^= rng << 13;
         rng ^= rng >> 7;
         rng ^= rng << 17;
@@ -385,6 +470,10 @@ fn decode(
             n_lost += 1;
         }
         last = block[n - 1];
+        n_blocks += 1;
+        if n_blocks.is_multiple_of(16) {
+            snr_psd.add(&block[..n.min(8192)]);
+        }
         let ta = Instant::now();
         fe.demod(&block, &mut dbuf, o.repair.then_some(&mut bad));
         if lose_unmarked {
@@ -441,6 +530,22 @@ fn decode(
             s.lines_lost
         );
     }
+    if n_share > 0 {
+        let st = comb.stats();
+        eprintln!(
+            "antennas {antennas:?}: B's share {:.0}% on average; last block signal A {:.1} dB, B {:.1} dB; combining {:.0} ms per second of IQ",
+            100.0 * share_b / n_share as f64,
+            st.signal_a_db,
+            st.signal_b_db,
+            t_comb * 1e3 * fs / done.max(1) as f64
+        );
+    }
+    if snr_psd.frames() > 0 {
+        eprintln!(
+            "signal to noise (live meter): {:.1} dB",
+            fpv_dsp::spectrum::snr_db(&snr_psd.db(), fs, offset, 5e6)
+        );
+    }
     let (fw, fh) = *size.lock().unwrap();
     let secs = done as f64 / fs;
     eprintln!(
@@ -487,6 +592,13 @@ fn decode(
         eprintln!(
             "repair: {} clicks patched, {} lines redrawn",
             s.clicks_repaired, s.lines_kept
+        );
+    }
+    if o.denoise {
+        eprintln!(
+            "noise reduction: noise {:.1} steps, {:.0}% of the last picture blended",
+            s.denoise_noise,
+            s.denoise_still * 100.0
         );
     }
     eprintln!(

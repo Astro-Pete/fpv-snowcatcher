@@ -10,5 +10,6 @@
 pub mod live;
 pub mod scan;
 
-pub use live::{DecodeOpts, Live, LiveConfig, LiveStatus, RadioState};
+pub use fpv_dsp::diversity::{Antennas, DiversityStats};
+pub use live::{DecodeOpts, Live, LiveConfig, LiveSpectrum, LiveStatus, RadioState};
 pub use scan::{ChannelLevel, ScanResult};

@@ -113,6 +113,24 @@ pub struct DecoderOpts {
     /// Smooth lines: each field's lines in their own place, the lines between interpolated along edges.
     /// Off: each field line shown twice.
     pub smooth_lines: bool,
+    /// Noise reduction: still parts of the picture blended with the last picture (`denoise`).
+    pub denoise: bool,
+    /// Clean colour at sharp edges: the colour fringes beside OSD text faded out (`edge_colour`).
+    pub edge_colour: bool,
+    /// Still weave (with smooth lines): where nothing moved, the line between is the other field's real line.
+    pub still_weave: bool,
+}
+
+/// The decoder's switches that can change while it runs (`Decoder::set_live_opts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Switches {
+    pub repair: bool,
+    pub adaptive_comb: bool,
+    pub smooth_lines: bool,
+    pub colour: bool,
+    pub denoise: bool,
+    pub edge_colour: bool,
+    pub still_weave: bool,
 }
 
 impl Default for DecoderOpts {
@@ -128,6 +146,9 @@ impl Default for DecoderOpts {
             adaptive_comb: false,
             repair: false,
             smooth_lines: false,
+            denoise: false,
+            edge_colour: false,
+            still_weave: false,
         }
     }
 }
@@ -162,6 +183,9 @@ pub struct DecoderStats {
     /// Mean burst phase error (rad).
     pub burst_err: f32,
     pub std_name: &'static str,
+    /// Noise reduction: the picture's estimated noise (0..255 steps) and the fraction of the last field blended.
+    pub denoise_noise: f32,
+    pub denoise_still: f32,
 }
 
 const RING: usize = 65536;
@@ -252,6 +276,9 @@ pub struct Decoder {
     clicks_repaired: u64,
     lines_kept: u64,
     lines_lost: u64,
+    dn: crate::denoise::Denoise,
+    ec: crate::edge_colour::EdgeColour,
+    sw: crate::still_weave::Weave,
     // acquisition
     acq: Vec<f32>,
     acq_n: usize,
@@ -354,6 +381,9 @@ impl Decoder {
             clicks_repaired: 0,
             lines_kept: 0,
             lines_lost: 0,
+            dn: crate::denoise::Denoise::default(),
+            ec: crate::edge_colour::EdgeColour::default(),
+            sw: crate::still_weave::Weave::new(),
             acq: vec![0.0; (fs * 0.06) as usize], // 60 ms
             acq_n: 0,
             acquiring: true,
@@ -393,20 +423,17 @@ impl Decoder {
     }
 
     /// Changes the switches that take effect at once (repair, adaptive comb, smooth lines, colour).
-    pub fn set_live_opts(
-        &mut self,
-        repair: bool,
-        adaptive_comb: bool,
-        smooth_lines: bool,
-        colour: bool,
-    ) {
-        self.o.repair = repair;
-        self.o.adaptive_comb = adaptive_comb;
+    pub fn set_live_opts(&mut self, s: Switches) {
+        self.o.denoise = s.denoise;
+        self.o.edge_colour = s.edge_colour;
+        self.o.still_weave = s.still_weave;
+        self.o.repair = s.repair;
+        self.o.adaptive_comb = s.adaptive_comb;
         if let Some(f) = self.filt.as_mut() {
-            f.adaptive = adaptive_comb;
+            f.adaptive = s.adaptive_comb;
         }
-        self.o.smooth_lines = smooth_lines;
-        self.o.colour = colour;
+        self.o.smooth_lines = s.smooth_lines;
+        self.o.colour = s.colour;
     }
 
     pub fn stats(&self) -> DecoderStats {
@@ -434,6 +461,12 @@ impl Decoder {
             colour: self.colour_on,
             burst_err: self.c_err,
             std_name: self.std_.name,
+            denoise_noise: self.dn.stats().0,
+            denoise_still: if self.o.denoise {
+                self.dn.stats().1
+            } else {
+                0.0
+            },
         }
     }
 
@@ -906,6 +939,14 @@ impl Decoder {
             &mut self.field_b
         };
         let row = &mut field[k as usize * width * 4..(k as usize + 1) * width * 4];
+        let dn = self.o.denoise;
+        if dn {
+            self.dn.keep(row); // this row as it was shown last field
+        }
+        let ec = col && self.o.edge_colour;
+        if ec {
+            self.ec.start_row(width);
+        }
         for x in 0..width {
             let p = ls + a0 + aw * x as f64 / width as f64;
             let i0 = p as i64;
@@ -917,6 +958,9 @@ impl Decoder {
             let f = (p - i0 as f64) as f32;
             let (v0, v1) = (self.luma_ring[ri_i(i0)], self.luma_ring[ri_i(i0 + 1)]);
             let y = sign * (v0 + (v1 - v0) * f - sign * blank) * yscale;
+            if ec {
+                self.ec.y[x] = y;
+            }
             let (mut r, mut g, mut bl) = (y, y, y);
             if col {
                 let pc = p + cdel;
@@ -941,6 +985,12 @@ impl Decoder {
             }
             let q = |z: f32| (z * 255.0).clamp(0.0, 255.0) as u8;
             px.copy_from_slice(&[q(r), q(g), q(bl), 0xff]);
+        }
+        if ec {
+            self.ec.finish_row(row, k, self.fields_seen);
+        }
+        if dn {
+            self.dn.row(row);
         }
         if rep {
             self.mend_rows(k, hit);
@@ -971,6 +1021,17 @@ impl Decoder {
         let rowb = w * 4;
         let (mut y0, mut y1) = (usize::MAX, 0usize);
         if self.o.smooth_lines {
+            let which = self.cur_field as usize;
+            let weave = self.o.still_weave;
+            if weave {
+                self.sw.rows(which, f, w, upto);
+            }
+            let weave = weave && self.sw.ready(which, w * act, self.fields_seen);
+            let g = if which == 0 {
+                &self.field_b
+            } else {
+                &self.field_a
+            };
             for r in self.own_done..upto {
                 let line = own_line(&mut self.frame, f, upper, w, r);
                 (y0, y1) = (y0.min(line), y1.max(line + 1));
@@ -982,7 +1043,8 @@ impl Decoder {
                 upto.saturating_sub(1)
             };
             for r in self.between_done..ready {
-                let line = between_line(&mut self.frame, f, upper, w, act, r);
+                let wr = weave.then(|| weave_row(&self.sw, which, g, upper, w, act, r));
+                let line = between_line(&mut self.frame, f, upper, w, act, r, wr);
                 (y0, y1) = (y0.min(line), y1.max(line + 1));
             }
             self.between_done = self.between_done.max(ready);
@@ -1154,9 +1216,19 @@ impl Decoder {
         };
         // with a line sink the picture is already built, row by row (emit_lines flushed the field's rest)
         let built = self.line_sink.is_some() && kind != 2;
+        let which = usize::from(upper);
+        let weave =
+            kind == 0 && self.o.still_weave && self.sw.ready(which, w * act, self.fields_seen);
         match kind {
             _ if built => {}
-            0 => build_field(&mut self.frame, a, upper, w, act),
+            0 => build_field(
+                &mut self.frame,
+                a,
+                upper,
+                w,
+                act,
+                weave.then_some((&self.sw, b)),
+            ),
             1 => build_pair(&mut self.frame, a, a, w, act),
             _ => build_pair(&mut self.frame, a, b, w, act),
         }
@@ -1179,6 +1251,18 @@ impl Decoder {
             if self.line_sink.is_some() {
                 self.emit_lines(self.std_.active); // the rest of the field
             }
+            if self.cur_field >= 0 && self.o.denoise {
+                self.dn.field_end();
+            }
+            if self.cur_field >= 0 && self.o.still_weave {
+                let (which, w, act) = (self.cur_field as usize, self.o.width, self.std_.active);
+                let f = if which == 0 {
+                    &self.field_a
+                } else {
+                    &self.field_b
+                };
+                self.sw.rows(which, f, w, act);
+            }
             if self.cur_field == 0 {
                 self.have_a = true;
                 if self.o.fields {
@@ -1195,6 +1279,9 @@ impl Decoder {
                 self.deliver(2, true, false); // B is the upper field (measured): it goes on the even lines
                 self.have_a = false;
                 self.have_b = false;
+            }
+            if self.cur_field >= 0 {
+                self.sw.field_end(self.cur_field as usize, self.fields_seen);
             }
             self.cur_field = if odd { 0 } else { 1 };
             self.field_line0 = self.line_idx as i64;
@@ -1263,12 +1350,43 @@ fn build_pair(out: &mut [u8], a: &[u8], b: &[u8], w: usize, act: usize) {
 
 /// Smooth lines: field `f` at its own lines, the lines between from the field lines above (p) and below (q),
 /// averaged along whichever of 5 directions matches best (diagonal edges stay clean).
-fn build_field(out: &mut [u8], f: &[u8], upper: bool, w: usize, act: usize) {
+/// With `weave` (the motion maps and the other field), still parts take the other field's real line.
+fn build_field(
+    out: &mut [u8],
+    f: &[u8],
+    upper: bool,
+    w: usize,
+    act: usize,
+    weave: Option<(&crate::still_weave::Weave, &[u8])>,
+) {
     for r in 0..act {
         own_line(out, f, upper, w, r);
     }
+    let which = usize::from(upper);
     for r in 0..act {
-        between_line(out, f, upper, w, act, r);
+        let wr = weave.map(|(sw, g)| weave_row(sw, which, g, upper, w, act, r));
+        between_line(out, f, upper, w, act, r, wr);
+    }
+}
+
+/// What still weave needs for the line between at field row `r` of field `which` (`g`: the other field).
+fn weave_row<'a>(
+    sw: &'a crate::still_weave::Weave,
+    which: usize,
+    g: &'a [u8],
+    upper: bool,
+    w: usize,
+    act: usize,
+    r: usize,
+) -> crate::still_weave::WeaveRow<'a> {
+    let rp = if upper { r } else { r.saturating_sub(1) };
+    let rq = if upper { (r + 1).min(act - 1) } else { r };
+    let (mf, mg) = (&sw.mot[which], &sw.mot[1 - which]);
+    crate::still_weave::WeaveRow {
+        g: &g[r * w * 4..(r + 1) * w * 4],
+        m1: &mf[rp * w..(rp + 1) * w],
+        m2: &mf[rq * w..(rq + 1) * w],
+        m3: &mg[r * w..(r + 1) * w],
     }
 }
 
@@ -1283,7 +1401,15 @@ fn own_line(out: &mut [u8], f: &[u8], upper: bool, w: usize, r: usize) -> usize 
 /// The picture line between field rows (upper: r and r + 1; lower: r - 1 and r); returns the line. Each pixel is
 /// the average of the two rows along whichever of five slants (-2..=2 pixels) matches best, straight down
 /// preferred; the first best wins on a tie.
-fn between_line(out: &mut [u8], f: &[u8], upper: bool, w: usize, act: usize, r: usize) -> usize {
+fn between_line(
+    out: &mut [u8],
+    f: &[u8],
+    upper: bool,
+    w: usize,
+    act: usize,
+    r: usize,
+    weave: Option<crate::still_weave::WeaveRow>,
+) -> usize {
     let rowb = w * 4;
     let line = if upper { 2 * r + 1 } else { 2 * r };
     let rp = if upper { r } else { r.saturating_sub(1) };
@@ -1342,6 +1468,10 @@ fn between_line(out: &mut [u8], f: &[u8], upper: bool, w: usize, act: usize, r: 
         for k in 0..4 {
             o[k] = ((u16::from(a[k]) + u16::from(b[k]) + 1) >> 1) as u8;
         }
+    }
+    if let Some(wr) = weave {
+        let mut m = Vec::with_capacity(w);
+        wr.apply(dst, &mut m);
     }
     line
 }
@@ -1523,7 +1653,7 @@ mod tests {
             let (mut a, mut b) = (vec![0u8; w * act * 8], vec![0u8; w * act * 8]);
             for r in 0..act {
                 assert_eq!(
-                    between_line(&mut a, &f, upper, w, act, r),
+                    between_line(&mut a, &f, upper, w, act, r, None),
                     between_line_ref(&mut b, &f, upper, w, act, r)
                 );
             }

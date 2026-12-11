@@ -12,6 +12,7 @@ use rtl8822b::adapters::LinkSpeed;
 
 mod awake;
 mod live;
+mod meter;
 mod picture;
 mod record;
 mod settings;
@@ -309,6 +310,7 @@ fn engine_test(channel: &str, seconds: u64) -> Result<()> {
         LiveConfig {
             tx_mhz: u32::from(ch.mhz()),
             gain_db: 30,
+            antennas: fpv_radio::Antennas::Both,
             decoder: fpv_dsp::decoder::DecoderOpts {
                 repair: true,
                 smooth_lines: true,
@@ -374,6 +376,7 @@ fn scan_cmd() -> Result<()> {
         LiveConfig {
             tx_mhz: 5658,
             gain_db: 30,
+            antennas: fpv_radio::Antennas::Both,
             decoder: fpv_dsp::decoder::DecoderOpts::default(),
             frontend: fpv_dsp::frontend::FrontEndOpts {
                 channel_filter: true,
@@ -464,6 +467,7 @@ fn tune_test(from: &str, to: &str, rounds: u32) -> Result<()> {
         LiveConfig {
             tx_mhz: u32::from(a.mhz()),
             gain_db: 30,
+            antennas: fpv_radio::Antennas::Both,
             decoder: fpv_dsp::decoder::DecoderOpts::default(),
             frontend: fpv_dsp::frontend::FrontEndOpts {
                 channel_filter: true,
@@ -597,9 +601,13 @@ fn bench(seconds: f64, lost_pct: f64) -> Result<()> {
     const FS: f64 = 40e6;
     const BLOCK: usize = 8192;
     let line_s = 63.555e-6;
+    // as the live view decodes by default, so the figure is the whole live workload
     let opts = DecoderOpts {
         repair: true,
         smooth_lines: true,
+        denoise: true,
+        edge_colour: true,
+        still_weave: true,
         ..Default::default()
     };
     // as live: the front end demodulates; the decoder (on two threads: its filter half here, its track half on a
@@ -623,6 +631,12 @@ fn bench(seconds: f64, lost_pct: f64) -> Result<()> {
     let (mut phase, mut t) = (0f64, 0f64);
     let mut rng = 0x2545_f491_4f6c_dd1du64;
     let mut buf = vec![Cf32::new(0.0, 0.0); BLOCK];
+    // the second antenna (as live, both are combined): the same signal a sample later, turned, its own noise
+    let mut buf_b = vec![Cf32::new(0.0, 0.0); BLOCK];
+    let mut comb = fpv_dsp::Combiner::new(fpv_dsp::Antennas::Both);
+    let mut mixed = vec![Cf32::new(0.0, 0.0); BLOCK];
+    let mut prev_clean = Cf32::new(0.0, 0.0);
+    let turn_b = Cf32::from_polar(1.0, 0.8);
     let total = (seconds * FS) as usize;
     let mut busy_demod = Duration::ZERO;
     let (mut disc, mut bad) = (Vec::new(), Vec::new());
@@ -635,7 +649,7 @@ fn bench(seconds: f64, lost_pct: f64) -> Result<()> {
             lost_acc -= 1.0;
             n_lost += 1;
         }
-        for x in buf.iter_mut() {
+        for (x, xb) in buf.iter_mut().zip(buf_b.iter_mut()) {
             let line = (t / line_s).floor();
             let u = (t - line * line_s) / line_s; // 0..1 across the line
             let in_field = line % 262.5;
@@ -667,10 +681,11 @@ fn bench(seconds: f64, lost_pct: f64) -> Result<()> {
             rng ^= rng >> 7;
             rng ^= rng << 17;
             let n = ((rng >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 60.0;
-            *x = Cf32::new(
-                1200.0 * phase.cos() as f32 + n,
-                1200.0 * phase.sin() as f32 - n,
-            );
+            let nb = ((rng >> 8 & 0xFF_FFFF) as f32 / (1u64 << 24) as f32 - 0.5) * 60.0;
+            let clean = Cf32::new(1200.0 * phase.cos() as f32, 1200.0 * phase.sin() as f32);
+            *x = clean + Cf32::new(n, -n);
+            *xb = prev_clean * turn_b + Cf32::new(nb, nb);
+            prev_clean = clean;
             t += 1.0 / FS;
         }
         if stand_in {
@@ -679,6 +694,8 @@ fn bench(seconds: f64, lost_pct: f64) -> Result<()> {
         }
         // the stages timed apart: demodulation (filters, FM discriminator), then the video decoder's two halves
         let t0 = Instant::now();
+        comb.combine(&buf, &buf_b, &mut mixed);
+        std::mem::swap(&mut buf, &mut mixed);
         fe.demod(&buf, &mut disc, Some(&mut bad));
         busy_demod += t0.elapsed();
         dec.decode(&disc, Some(bad.as_slice()).filter(|b| !b.is_empty()));

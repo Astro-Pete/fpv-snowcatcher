@@ -1,6 +1,6 @@
 //! `fpv-snowcatcher live`: the live view, with the DVR and the band scan.
 //!
-//! Keys: R record, P screenshot, C colour / black and white, O settings, S scan, A auto tune, F or F11 full screen,
+//! Keys: R record, P screenshot, C colour / black and white, O settings, G spectrum, M signal meter, S scan, A auto tune, F or F11 full screen,
 //! Esc leave full screen / close a panel, H controls and overlay, Up / Down channel, Left / Right band, Q quit.
 //! Everything also has a button in the control bar.
 //!
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use eframe::egui::{
-    self, Align2, Color32, FontId, Key, Pos2, Rect, RichText, TextureOptions, Vec2,
+    self, Align2, Color32, FontId, Key, Pos2, Rect, RichText, Stroke, TextureOptions, Vec2,
 };
 use fpv_dsp::channels::{Band, Channel};
 use fpv_dsp::decoder::{DecoderOpts, Frame, Lines};
@@ -28,8 +28,9 @@ use fpv_dvr::{Quality, Recorder};
 use fpv_radio::{DecodeOpts, Live, LiveConfig, RadioState, ScanResult};
 
 use crate::awake::KeepAwake;
+use crate::meter::Meter;
 use crate::picture::Prepared;
-use crate::settings::{Settings, ShotFormat};
+use crate::settings::{Antenna, Settings, ShotFormat};
 
 /// No new picture for this long: show NO SIGNAL.
 const STALE: Duration = Duration::from_millis(250);
@@ -105,6 +106,10 @@ struct App {
     adjust: SharedAdjust,
     settings: Settings,
     settings_open: bool,
+    /// The spectrum panel, and whether it shows the whole band (from the last scan) instead of the live view.
+    spectrum_open: bool,
+    spectrum_band: bool,
+    meter: Meter,
     auto: Auto,
     awake: KeepAwake,
     /// When a picture was last shown (for keep-awake).
@@ -311,10 +316,14 @@ fn make_app(ctx: egui::Context, i: Init) -> App {
         LiveConfig {
             tx_mhz: u32::from(channel.mhz()),
             gain_db,
+            antennas: settings.antenna.radio(),
             decoder: DecoderOpts {
                 repair: settings.sparkle_repair,
                 adaptive_comb: settings.adaptive_comb,
                 smooth_lines: settings.smooth_lines,
+                denoise: settings.noise_reduction,
+                edge_colour: settings.clean_osd_colour,
+                still_weave: settings.still_weave,
                 ..Default::default()
             },
             frontend: FrontEndOpts {
@@ -333,6 +342,9 @@ fn make_app(ctx: egui::Context, i: Init) -> App {
         adjust,
         settings,
         settings_open: false,
+        spectrum_open: false,
+        spectrum_band: false,
+        meter: Meter::default(),
         auto: Auto::default(),
         awake: KeepAwake::new(),
         picture_at: None,
@@ -535,6 +547,9 @@ impl App {
             repair: self.settings.sparkle_repair,
             adaptive_comb: self.settings.adaptive_comb,
             smooth_lines: self.settings.smooth_lines,
+            denoise: self.settings.noise_reduction,
+            edge_colour: self.settings.clean_osd_colour,
+            still_weave: self.settings.still_weave,
         });
         self.settings.save();
     }
@@ -777,6 +792,13 @@ impl App {
                                 self.start_scan(false);
                             }
                             if ui
+                                .selectable_label(self.spectrum_open, "Spectrum (G)")
+                                .on_hover_text("What the adapter hears: the channels around this one live, or the whole band from a scan")
+                                .clicked()
+                            {
+                                self.spectrum_open = !self.spectrum_open;
+                            }
+                            if ui
                                 .add_enabled(!scanning, egui::Button::new("Auto tune (A)"))
                                 .on_hover_text("Tune to the strongest continuous video signal (a quad close by)")
                                 .clicked()
@@ -872,9 +894,23 @@ impl App {
                     .on_hover_text("Cleaner OSD text and horizons; costs a little processor time")
                     .changed();
                 dec |= ui
+                    .checkbox(&mut s.clean_osd_colour, "Clean OSD colour")
+                    .on_hover_text("Removes the coloured fringes beside OSD text and other sharp black-and-white edges")
+                    .changed();
+                dec |= ui
+                    .checkbox(&mut s.noise_reduction, "Noise reduction")
+                    .on_hover_text("Calms the noise in still parts of the picture (OSD text, sky) by blending them with the last picture; moving parts are left as they are, so there are no trails")
+                    .changed();
+                dec |= ui
                     .checkbox(&mut s.smooth_lines, "Smooth lines")
                     .on_hover_text("Fill in the lines between each field along edges, so slopes don't look stepped")
                     .changed();
+                ui.add_enabled_ui(s.smooth_lines, |ui| {
+                    dec |= ui
+                        .checkbox(&mut s.still_weave, "Still weave")
+                        .on_hover_text("Where nothing moves (OSD text, a still scene), use the other field's real lines instead of filling in: full detail from top to bottom. Moving parts are filled in as before, so they never comb")
+                        .changed();
+                });
                 ui.horizontal(|ui| {
                     ui.label("Gain");
                     let mut g = self.gain_db;
@@ -886,6 +922,42 @@ impl App {
                 })
                 .response
                 .on_hover_text("The receiver's gain. Lower it if a quad very close by gives a torn picture; raise it for range");
+                let before = self.settings.antenna;
+                ui.horizontal(|ui| {
+                    ui.label("Antennas");
+                    let a = &mut self.settings.antenna;
+                    ui.radio_value(a, Antenna::Both, "Both")
+                        .on_hover_text("Diversity: the adapter's two antennas combined, each weighted by its signal. Fewer break-ups at range and behind obstacles");
+                    ui.radio_value(a, Antenna::First, "1st");
+                    ui.radio_value(a, Antenna::Second, "2nd");
+                });
+                if self.settings.antenna != before {
+                    self.live.set_antennas(self.settings.antenna.radio());
+                    self.settings.save();
+                }
+                ui.separator();
+                ui.separator();
+                ui.heading("Signal alarm");
+                let s = &mut self.settings;
+                let mut alarm_changed = ui
+                    .checkbox(&mut s.alarm, "Beep when the signal gets weak")
+                    .on_hover_text("Sounds once a second (up to 10 times) and flashes LOW SIGNAL when the video's signal falls under the level, after it has been good. A warning to turn back before the picture breaks up")
+                    .changed();
+                ui.add_enabled_ui(s.alarm, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Under");
+                        alarm_changed |= ui
+                            .add(egui::Slider::new(&mut s.alarm_db, 5.0..=20.0).step_by(1.0).suffix(" dB"))
+                            .on_hover_text("Signal to noise of the video. Above about 15 dB the picture is clean; it starts to sparkle under about 12 and breaks up under about 6. 9 dB: a few seconds' warning")
+                            .changed();
+                        if ui.button("Test").clicked() {
+                            crate::meter::beep();
+                        }
+                    });
+                });
+                if alarm_changed {
+                    s.save();
+                }
                 ui.separator();
                 ui.heading("Recording");
                 let s = &mut self.settings;
@@ -1080,13 +1152,22 @@ impl fpv_d3d::FrameApp for App {
 
 impl App {
     fn frame_logic(&mut self, ctx: &egui::Context) {
-        let (c, o, shot) = ctx.input(|i| {
+        let (c, o, shot, g, m) = ctx.input(|i| {
             (
                 i.key_pressed(Key::C),
                 i.key_pressed(Key::O),
                 i.key_pressed(Key::P),
+                i.key_pressed(Key::G),
+                i.key_pressed(Key::M),
             )
         });
+        if g {
+            self.spectrum_open = !self.spectrum_open;
+        }
+        if m {
+            self.settings.show_meter = !self.settings.show_meter;
+            self.settings.save();
+        }
         if c {
             self.settings.picture.mono = !self.settings.picture.mono;
             self.adjust_changed();
@@ -1122,6 +1203,8 @@ impl App {
         });
         if esc && self.settings_open {
             self.settings_open = false;
+        } else if esc && self.spectrum_open {
+            self.spectrum_open = false;
         } else if esc && self.scan_open {
             self.scan_open = false;
         } else if f || (esc && self.fullscreen) {
@@ -1181,6 +1264,8 @@ impl App {
             let st = self.live.status();
             let live = st.state == RadioState::Streaming;
             self.auto_record(&st, live);
+            self.meter
+                .update(st.snr_db, live, self.settings.alarm, self.settings.alarm_db);
         }
         if self
             .free_t
@@ -1206,7 +1291,7 @@ impl App {
             self.log_t = Instant::now();
             let st = self.live.status();
             log::info!(
-                "live: {:?} {} lock {:.2} colour {} | {:.0} fps, line age {:.2} ms, {:.0} rows/repaint | {:.1} dBFS, carrier {:+.2} MHz | banks {} drops {} queue {} filled {} restarts {} | DSP load {:.0}% | chip thermal {} (start {}), signal recoveries {}",
+                "live: {:?} {} lock {:.2} colour {} | {:.0} fps, line age {:.2} ms, {:.0} rows/repaint | {:.1} dBFS, carrier {:+.2} MHz | banks {} drops {} queue {} filled {} restarts {} | DSP load {:.0}% | chip thermal {} (start {}), signal recoveries {} | {}",
                 st.state,
                 st.std_name,
                 st.decoder.lock_recent,
@@ -1224,7 +1309,17 @@ impl App {
                 st.dsp_load * 100.0,
                 st.thermal.map_or("?".into(), |t| t.0.to_string()),
                 st.thermal.map_or("?".into(), |t| t.1.to_string()),
-                st.recoveries
+                st.recoveries,
+                st.diversity.map_or(
+                    format!("antennas {:?}", self.settings.antenna),
+                    |d| format!(
+                        "antennas both: {:.0}% / {:.0}%, signal {:.1} / {:.1} dB",
+                        100.0 * (1.0 - d.share_b),
+                        100.0 * d.share_b,
+                        d.signal_a_db,
+                        d.signal_b_db
+                    )
+                )
             );
         }
         // status text and the stale check need a repaint now and then even with no pictures
@@ -1378,8 +1473,18 @@ impl App {
                 } else {
                     format!("lock {:.0}%", d.lock_recent * 100.0)
                 };
+                let ant = match (self.settings.antenna, st.diversity) {
+                    (Antenna::Both, Some(dv)) => format!(
+                        "   antennas both ({:.0}% / {:.0}%)",
+                        100.0 * (1.0 - dv.share_b),
+                        100.0 * dv.share_b
+                    ),
+                    (Antenna::Both, None) => "   antennas both".to_string(),
+                    (Antenna::First, _) => "   antenna 1".to_string(),
+                    (Antenna::Second, _) => "   antenna 2".to_string(),
+                };
                 let text = format!(
-                    "{} {} MHz   chip {} MHz{}   gain {} dB\n{} {}  colour {}  {:.0} fps  line age {:.1} ms\nsignal {:.1} dBFS  drops {} (queue {})  restarts {}\nR record  P screenshot  C colour  O settings  S scan  A auto tune  F full screen  H hide  ↑↓ channel  ←→ band  Q quit",
+                    "{} {} MHz   chip {} MHz{}   gain {} dB{ant}\n{} {}  colour {}  {:.0} fps  line age {:.1} ms\nsignal {:.1} dBFS  drops {} (queue {})  restarts {}\nR record  P screenshot  C colour  O settings  G spectrum  M meter  S scan  A auto tune  F full screen  H hide  ↑↓ channel  ←→ band  Q quit",
                     self.channel,
                     self.channel.mhz(),
                     st.centre_mhz,
@@ -1415,6 +1520,38 @@ impl App {
                 );
                 p.text(pos, Align2::LEFT_TOP, text, font, GREEN);
             }
+
+            // the signal meter: top right under the overlay text (and REC), with the overlay or while the alarm
+            // sounds
+            if ((self.overlay && self.settings.show_meter) || self.meter.sounding)
+                && live_or_weak(&st)
+            {
+                let r = Rect::from_min_size(
+                    Pos2::new(full.max.x - 20.0 - 220.0, full.min.y + 92.0),
+                    Vec2::new(220.0, 56.0),
+                );
+                self.meter.draw(p, r, st.snr_db, self.settings.alarm_db);
+            }
+            if self.meter.sounding {
+                let blink = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .is_ok_and(|d| (d.as_millis() / 400) % 2 == 0);
+                if blink {
+                    p.rect_stroke(
+                        full.shrink(4.0),
+                        0.0,
+                        Stroke::new(6.0, RED),
+                        egui::StrokeKind::Inside,
+                    );
+                    p.text(
+                        Pos2::new(full.center().x, full.min.y + 84.0),
+                        Align2::CENTER_TOP,
+                        "LOW SIGNAL",
+                        FontId::proportional(30.0),
+                        RED,
+                    );
+                }
+            }
         }
         if self.overlay {
             self.control_bar(&ctx, scanning);
@@ -1425,7 +1562,78 @@ impl App {
         if self.scan_open {
             self.scan_panel(&ctx, &st);
         }
+        if self.spectrum_open {
+            self.spectrum_panel(&ctx, &st, scanning);
+        }
     }
+
+    /// The spectrum panel: live (the 40 MHz around the channel) or the whole band from the last scan.
+    fn spectrum_panel(&mut self, ctx: &egui::Context, st: &fpv_radio::LiveStatus, scanning: bool) {
+        let mut open = self.spectrum_open;
+        let mut scan = false;
+        egui::Window::new("Spectrum")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_TOP, [0.0, 110.0])
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::from_black_alpha(225))
+                    .corner_radius(8)
+                    .inner_margin(12),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.spectrum_band, false, "Live")
+                        .on_hover_text("The 40 MHz the adapter sees now, around this channel");
+                    ui.selectable_value(&mut self.spectrum_band, true, "Whole band")
+                        .on_hover_text("Every channel, from the last scan (the picture pauses for about 1.5 s while it scans)");
+                    if self.spectrum_band
+                        && ui
+                            .add_enabled(!scanning, egui::Button::new("Scan now"))
+                            .clicked()
+                    {
+                        scan = true;
+                    }
+                    if let Some(s) = st.snr_db {
+                        ui.label(format!("   video: {s:.0} dB above the noise"));
+                    }
+                });
+                if self.spectrum_band {
+                    match st.scan.as_ref().filter(|r| !r.band.is_empty()) {
+                        Some(r) => {
+                            crate::meter::band_plot(ui, &r.band, self.channel);
+                            ui.label(
+                                RichText::new(
+                                    "From the last scan. Steady humps are video transmitters; Wi-Fi shows as wide, ragged ones.",
+                                )
+                                .small(),
+                            );
+                        }
+                        None => {
+                            ui.label("No scan yet: press Scan now.");
+                        }
+                    }
+                } else {
+                    match &st.spectrum {
+                        Some(sp) => crate::meter::live_plot(ui, sp, self.channel),
+                        None => {
+                            ui.label("Waiting for the adapter…");
+                        }
+                    }
+                }
+            });
+        if scan {
+            self.start_scan(false);
+            self.scan_open = false;
+        }
+        self.spectrum_open = open;
+    }
+}
+
+/// The meter is worth showing: the radio is streaming (a signal or not).
+fn live_or_weak(st: &fpv_radio::LiveStatus) -> bool {
+    st.state == RadioState::Streaming
 }
 
 /// Text laid out centred line by line and wrapped to `wrap` points, so long messages stay inside the window.

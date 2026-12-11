@@ -71,6 +71,22 @@ pub struct ScanResult {
     /// Counts scans, so a viewer can tell a new result.
     pub seq: u64,
     pub millis: u32,
+    /// The whole band as the scan saw it: (MHz, dB above the noise floor), in steps of `BAND_STEP_MHZ`; NaN where
+    /// no step looked.
+    pub band: Vec<(f32, f32)>,
+}
+
+/// The band spectrum's span and resolution (MHz).
+pub const BAND_LO_MHZ: f32 = 5630.0;
+pub const BAND_HI_MHZ: f32 = 5960.0;
+pub const BAND_STEP_MHZ: f32 = 0.25;
+
+/// An empty band spectrum (NaN everywhere).
+pub fn empty_band() -> Vec<(f32, f32)> {
+    let n = ((BAND_HI_MHZ - BAND_LO_MHZ) / BAND_STEP_MHZ) as usize + 1;
+    (0..n)
+        .map(|k| (BAND_LO_MHZ + k as f32 * BAND_STEP_MHZ, f32::NAN))
+        .collect()
 }
 
 /// The chip centres (MHz, on the 5 MHz grid) that together see every channel at 4..16 MHz above the centre.
@@ -130,6 +146,45 @@ impl Measure {
 
     pub fn frames(&self) -> usize {
         self.slices.len()
+    }
+
+    /// Adds this step's view (2..18 MHz above `centre_mhz`, dB above its floor) into a band spectrum
+    /// (`empty_band`), keeping the higher value where steps overlap.
+    pub fn add_to_band(&self, centre_mhz: i32, fs: f64, band: &mut [(f32, f32)]) {
+        if self.slices.is_empty() {
+            return;
+        }
+        let n = self.slices[0].len();
+        let bin_hz = fs / n as f64;
+        let lin = |d: f32| 10f64.powf(f64::from(d) / 10.0);
+        let avg: Vec<f64> = (0..n)
+            .map(|k| self.slices.iter().map(|s| lin(s[k])).sum::<f64>() / self.slices.len() as f64)
+            .collect();
+        let at = |hz: f64| {
+            ((hz / bin_hz) + n as f64 / 2.0)
+                .round()
+                .clamp(0.0, n as f64 - 1.0) as usize
+        };
+        let mut usable: Vec<f64> =
+            avg[at(-f64::from(FAR) * 1e6)..=at(f64::from(FAR) * 1e6)].to_vec();
+        usable.sort_unstable_by(f64::total_cmp);
+        let floor = usable[usable.len() / 5].max(1e-30);
+        for (mhz, v) in band.iter_mut() {
+            let off = f64::from(*mhz) - f64::from(centre_mhz);
+            if !(2.0..=18.0).contains(&off) {
+                continue;
+            }
+            // the bins within this point's step
+            let (a, b) = (
+                at((off - f64::from(BAND_STEP_MHZ) / 2.0) * 1e6),
+                at((off + f64::from(BAND_STEP_MHZ) / 2.0) * 1e6),
+            );
+            let p = avg[a..=b].iter().sum::<f64>() / (b - a + 1) as f64;
+            let d = (10.0 * (p / floor).log10()) as f32;
+            if v.is_nan() || d > *v {
+                *v = d;
+            }
+        }
     }
 
     /// Every channel 4..16 MHz above `centre_mhz`.
@@ -194,7 +249,13 @@ impl Measure {
 }
 
 /// Builds the result from every step's readings (a channel seen in two steps keeps the stronger reading).
-pub fn result(readings: &[Reading], auto: bool, seq: u64, millis: u32) -> ScanResult {
+pub fn result(
+    readings: &[Reading],
+    band: Vec<(f32, f32)>,
+    auto: bool,
+    seq: u64,
+    millis: u32,
+) -> ScanResult {
     let channels: Vec<ChannelLevel> = Channel::all()
         .map(|c| {
             let r = readings
@@ -221,6 +282,7 @@ pub fn result(readings: &[Reading], auto: bool, seq: u64, millis: u32) -> ScanRe
         auto,
         seq,
         millis,
+        band,
     }
 }
 
@@ -261,7 +323,15 @@ mod tests {
         let l = m.levels(5910, fs);
         let r8 = l.iter().find(|r| r.mhz == 5917).unwrap();
         assert!(r8.level_db > 20.0 && r8.spread_db < STEADY_DB, "{l:?}");
-        let r = result(&l, false, 1, 0);
+        let mut band = empty_band();
+        m.add_to_band(5910, fs, &mut band);
+        let peak = band
+            .iter()
+            .filter(|p| !p.1.is_nan())
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
+        assert!((peak.0 - 5917.0).abs() < 0.5 && peak.1 > 20.0, "{peak:?}");
+        let r = result(&l, band, false, 1, 0);
         assert_eq!(r.best.map(|c| c.to_string()), Some("R8".into()));
     }
 }

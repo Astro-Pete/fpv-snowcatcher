@@ -33,6 +33,17 @@ WinUSB driver, USB 3, every feature and troubleshooting.
   stops with the picture, and a **pre-record** buffer of up to 30 s catches the moments before you pressed record.
 - **Picture controls**: brightness, contrast, saturation, black and white, and smooth or sharp scaling; the decoding
   switches and the gain change while the picture runs. **Screenshots** as PNG or JPG.
+- **Two-antenna diversity**: the adapter's two antennas combined, each weighted by its signal, for fewer
+  break-ups at range.
+- **Spectrum analyser** (G): the 40 MHz around the channel live, or the whole band from a scan, with the
+  channels marked, to spot other pilots and Wi-Fi.
+- **Signal meter and low-signal alarm**: the video's signal to noise with its last 30 seconds, green, amber or
+  red, and an optional beep and LOW SIGNAL warning before the picture breaks up.
+- **Noise reduction**: still parts of the picture (OSD text, sky) calmed over several pictures, with no trails
+  or delay.
+- **Clean OSD colour**: the pink and green fringes beside OSD text removed.
+- **Still weave**: full detail from top to bottom on OSD text and anything holding still, with moving parts
+  filled in as before.
 - **Keeps the screen awake** while there is a picture.
 - **Scan**: all 48 channels (Raceband, Fatshark, Boscam A/B/E, Lowband) in about 1.5 s, shown as a grid; Wi-Fi
   networks on the same frequencies are recognised and marked.
@@ -145,6 +156,8 @@ port** (blue or marked SS; on a desktop, a rear port; no hub or extension lead),
 | P | Screenshot |
 | C | Black and white on or off |
 | O | Settings |
+| G | Spectrum |
+| M | Signal meter |
 | S | Scan all channels |
 | A | Auto tune |
 | F / F11 | Full screen (Esc leaves it) |

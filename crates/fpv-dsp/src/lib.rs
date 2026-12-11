@@ -11,14 +11,19 @@
 pub mod biquad;
 pub mod channels;
 pub mod decoder;
+pub mod denoise;
+pub mod diversity;
+pub mod edge_colour;
 pub mod frontend;
 pub mod spectrum;
 pub mod standard;
+pub mod still_weave;
 pub mod two_core;
 
 pub use decoder::{
     Decoder, DecoderOpts, DecoderStats, Frame, FrameSink, LineSink, Lines, MARK_LOST, NTSC, PAL,
     VideoStd,
 };
+pub use diversity::{Antennas, Combiner, DiversityStats};
 pub use frontend::{FrontEnd, FrontEndOpts};
 pub use num_complex::Complex32 as Cf32;

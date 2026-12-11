@@ -14,6 +14,9 @@
 //! before (the carrier, ~1 rad a sample here, so a hole of two or three turns past half a circle: the rate picks
 //! the right number of turns). On the Windows capture this took the glitches from ~38 a bank to 0.1 and the
 //! picture from dashed to clean.
+//!
+//! With both receive paths in the stream (`DMA_BOTH_PATHS`), a lost write loses the whole word, so path B (bits
+//! 24..47) is filled at the same places the same way, for antenna diversity.
 
 /// How far into a bank an unwritten sample is looked for.
 pub const HEAD: usize = 1024;
@@ -22,6 +25,8 @@ const RATE_STEPS: usize = 8;
 const RATE_BACK: usize = 64;
 
 const IQ_MASK: u64 = 0xFF_FFFF;
+/// Where each path's I/Q sits in a word: path A low, path B above it.
+const PATHS: [u32; 2] = [0, 24];
 
 /// Found and filled in one bank.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,7 +40,8 @@ pub struct Holes {
     head: [Vec<u32>; 2],
     head_valid: [bool; 2],
     bad: Vec<bool>,
-    rate: f32,
+    /// The last phase rate found, per path.
+    rate: [f32; 2],
 }
 
 impl Default for Holes {
@@ -49,9 +55,10 @@ fn word(bank: &[u8], i: usize) -> u64 {
     u64::from_le_bytes(bank[8 * i..8 * i + 8].try_into().unwrap())
 }
 
+/// Path `sh`'s I/Q (shift 0: A, 24: B).
 #[inline]
-fn iq(w: u64) -> (f32, f32) {
-    (crate::la_i(w) as f32, crate::la_q(w) as f32)
+fn iq(w: u64, sh: u32) -> (f32, f32) {
+    (crate::la_i(w >> sh) as f32, crate::la_q(w >> sh) as f32)
 }
 
 impl Holes {
@@ -60,7 +67,7 @@ impl Holes {
             head: [vec![0; HEAD], vec![0; HEAD]],
             head_valid: [false; 2],
             bad: Vec::new(),
-            rate: 0.0,
+            rate: [0.0; 2],
         }
     }
 
@@ -108,20 +115,22 @@ impl Holes {
             while e < n && self.bad[e] {
                 e += 1;
             }
-            self.fill(bank, s, e);
+            for (path, &sh) in PATHS.iter().enumerate() {
+                self.fill(bank, s, e, path, sh);
+            }
             i = e;
         }
         c
     }
 
     /// The local phase rate (radians a sample) from the good steps just before `p`, else the last one found.
-    fn rate_before(&mut self, bank: &[u8], p: usize) -> f32 {
+    fn rate_before(&mut self, bank: &[u8], p: usize, path: usize, sh: u32) -> f32 {
         let (mut re, mut im, mut got) = (0f32, 0f32, 0);
         let mut k = p;
         while k > 0 && p - k < RATE_BACK && got < RATE_STEPS {
             if !self.bad[k] && !self.bad[k - 1] {
-                let (ai, aq) = iq(word(bank, k - 1));
-                let (bi, bq) = iq(word(bank, k));
+                let (ai, aq) = iq(word(bank, k - 1), sh);
+                let (bi, bq) = iq(word(bank, k), sh);
                 // b * conj(a), each step's turn weighted by its magnitude
                 re += bi * ai + bq * aq;
                 im += bq * ai - bi * aq;
@@ -130,19 +139,20 @@ impl Holes {
             k -= 1;
         }
         if got > 0 && (re != 0.0 || im != 0.0) {
-            self.rate = im.atan2(re);
+            self.rate[path] = im.atan2(re);
         }
-        self.rate
+        self.rate[path]
     }
 
     /// Fills samples s..e (all holes) from the good samples either side.
-    fn fill(&mut self, bank: &mut [u8], s: usize, e: usize) {
+    fn fill(&mut self, bank: &mut [u8], s: usize, e: usize, path: usize, sh: u32) {
         let n = bank.len() / 8;
         let put = |bank: &mut [u8], j: usize, mag: f32, ph: f32| {
             let (sn, cs) = ph.sin_cos();
             let i = (mag * cs).round().clamp(-2048.0, 2047.0) as i32;
             let q = (mag * sn).round().clamp(-2048.0, 2047.0) as i32;
-            let w = (word(bank, j) & !IQ_MASK) | (i as u64 & 0xFFF) | ((q as u64 & 0xFFF) << 12);
+            let v = (i as u64 & 0xFFF) | ((q as u64 & 0xFFF) << 12);
+            let w = (word(bank, j) & !(IQ_MASK << sh)) | (v << sh);
             bank[8 * j..8 * j + 8].copy_from_slice(&w.to_le_bytes());
         };
         if s == 0 {
@@ -150,16 +160,16 @@ impl Holes {
             if e >= n {
                 return;
             }
-            let (ei, eq) = iq(word(bank, e));
+            let (ei, eq) = iq(word(bank, e), sh);
             let (m, a) = (ei.hypot(eq), eq.atan2(ei));
             for j in 0..e {
-                put(bank, j, m, a - self.rate * (e - j) as f32);
+                put(bank, j, m, a - self.rate[path] * (e - j) as f32);
             }
             return;
         }
         let p = s - 1;
-        let rate = self.rate_before(bank, p);
-        let (pi, pq) = iq(word(bank, p));
+        let rate = self.rate_before(bank, p, path, sh);
+        let (pi, pq) = iq(word(bank, p), sh);
         let (m0, a0) = (pi.hypot(pq), pq.atan2(pi));
         if e >= n {
             // to the end of the bank: carried on at the rate
@@ -168,7 +178,7 @@ impl Holes {
             }
             return;
         }
-        let (ei, eq) = iq(word(bank, e));
+        let (ei, eq) = iq(word(bank, e), sh);
         let m1 = ei.hypot(eq);
         let g = (e - p) as f32;
         // the turn from p to e as measured (within half a circle), plus the whole turns the rate says it made

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use fpv_dsp::Cf32;
 use fpv_dsp::decoder::{Decoder, DecoderOpts, DecoderStats, Frame, Lines};
+use fpv_dsp::diversity::{Antennas, Combiner, DiversityStats};
 use fpv_dsp::frontend::{FrontEnd, FrontEndOpts};
 use fpv_dsp::spectrum::{Psd, find_humps};
 use fpv_dsp::two_core::TwoCore;
@@ -64,9 +65,45 @@ pub struct LiveConfig {
     pub gain_db: u32,
     pub decoder: DecoderOpts,
     pub frontend: FrontEndOpts,
+    /// Which antenna (receive path), or both combined (`fpv_dsp::diversity`).
+    pub antennas: Antennas,
     /// Rows as they are finished, besides whole pictures (field mode).
     pub on_lines: Option<LinesCallback>,
 }
+
+fn antennas_code(a: Antennas) -> u8 {
+    match a {
+        Antennas::A => 0,
+        Antennas::B => 1,
+        Antennas::Both => 2,
+    }
+}
+
+fn antennas_of(c: u8) -> Antennas {
+    match c {
+        0 => Antennas::A,
+        1 => Antennas::B,
+        _ => Antennas::Both,
+    }
+}
+
+/// The spectrum the adapter sees (its whole 40 MHz, or 20), averaged over about a third of a second.
+#[derive(Debug, Clone)]
+pub struct LiveSpectrum {
+    /// The chip's centre frequency.
+    pub centre_mhz: i32,
+    /// Its width (the sample rate).
+    pub fs: f64,
+    /// Power in dB (full scale: 0), lowest frequency first.
+    pub db: Vec<f32>,
+    /// The video carrier, Hz from the centre, if found.
+    pub carrier_hz: Option<f64>,
+}
+
+/// Live spectrum: FFT size, how often a bank is measured, and how often the result is published.
+const SPECTRUM_FFT: usize = 512;
+const SPECTRUM_EVERY: Duration = Duration::from_millis(40);
+const SPECTRUM_PUBLISH: Duration = Duration::from_millis(100);
 
 /// The decoder's switches that can change while it runs (`Live::set_decode_opts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +114,12 @@ pub struct DecodeOpts {
     pub adaptive_comb: bool,
     /// Smooth lines: the lines between each field's interpolated along edges.
     pub smooth_lines: bool,
+    /// Noise reduction: still parts of the picture blended with the last picture.
+    pub denoise: bool,
+    /// Clean OSD colour: the colour fringes beside sharp brightness steps faded out.
+    pub edge_colour: bool,
+    /// Still weave: where nothing moved, the line between is the other field's real line.
+    pub still_weave: bool,
 }
 
 impl DecodeOpts {
@@ -85,6 +128,9 @@ impl DecodeOpts {
             repair: o.repair,
             adaptive_comb: o.adaptive_comb,
             smooth_lines: o.smooth_lines,
+            denoise: o.denoise,
+            edge_colour: o.edge_colour,
+            still_weave: o.still_weave,
         }
     }
 }
@@ -137,6 +183,12 @@ pub struct LiveStatus {
     /// Times the signal vanished and the adapter was retuned or brought up again to get it back.
     pub recoveries: u32,
     pub decoder: DecoderStats,
+    /// With both antennas: how each is contributing.
+    pub diversity: Option<DiversityStats>,
+    /// What the adapter sees now (about 10 updates a second).
+    pub spectrum: Option<std::sync::Arc<LiveSpectrum>>,
+    /// The video carrier's signal to noise (dB), once the carrier is found.
+    pub snr_db: Option<f32>,
     pub std_name: &'static str,
     /// The last band scan.
     pub scan: Option<ScanResult>,
@@ -162,6 +214,9 @@ impl LiveStatus {
             thermal: None,
             recoveries: 0,
             decoder: DecoderStats::default(),
+            diversity: None,
+            spectrum: None,
+            snr_db: None,
             std_name: "",
             scan: None,
         }
@@ -197,6 +252,8 @@ struct Shared {
     opts_ver: AtomicU32,
     /// Sparkle repair's click marks (made by the demodulator).
     repair: AtomicBool,
+    /// The antennas in use (`antennas_code`).
+    antennas: AtomicU8,
     status: Mutex<LiveStatus>,
 }
 
@@ -216,6 +273,7 @@ impl Live {
             opts: Mutex::new(DecodeOpts::of(&cfg.decoder)),
             opts_ver: AtomicU32::new(0),
             repair: AtomicBool::new(cfg.decoder.repair),
+            antennas: AtomicU8::new(antennas_code(cfg.antennas)),
             status: Mutex::new(LiveStatus::new(cfg.tx_mhz)),
         });
         let (tx, rx) = bounded::<Msg>(QUEUE_BANKS);
@@ -267,6 +325,13 @@ impl Live {
     /// A new fixed gain (the stream restarts with it: a picture again in ~0.1 s).
     pub fn set_gain(&self, gain_db: u32) {
         self.shared.gain.store(gain_db + 1, Ordering::Relaxed);
+    }
+
+    /// Which antenna, or both combined, from the next block on.
+    pub fn set_antennas(&self, a: Antennas) {
+        self.shared
+            .antennas
+            .store(antennas_code(a), Ordering::Relaxed);
     }
 
     /// The decoder's switches, applied from the next block on.
@@ -782,6 +847,7 @@ fn run_scan(
     let t = Instant::now();
     let plan = scan::plan();
     let mut levels = Vec::new();
+    let mut band = scan::empty_band();
     let mut m = scan::Measure::default();
     let mut iq = vec![Cf32::new(0.0, 0.0); BANK_SAMPLES];
     for (i, &centre) in plan.iter().enumerate() {
@@ -819,6 +885,7 @@ fn run_scan(
             continue;
         }
         levels.extend(m.levels(centre, scfg.fs()));
+        m.add_to_band(centre, scfg.fs(), &mut band);
     }
     let seq = shared
         .status
@@ -828,7 +895,7 @@ fn run_scan(
         .as_ref()
         .map_or(0, |r| r.seq)
         + 1;
-    scan::result(&levels, auto, seq, t.elapsed().as_millis() as u32)
+    scan::result(&levels, band, auto, seq, t.elapsed().as_millis() as u32)
 }
 
 fn dsp_thread(
@@ -921,21 +988,42 @@ fn decode_thread(
                 if v != opts_ver {
                     opts_ver = v;
                     let o = *shared.opts.lock().unwrap();
-                    (opts.repair, opts.adaptive_comb, opts.smooth_lines) =
-                        (o.repair, o.adaptive_comb, o.smooth_lines);
-                    log::info!(
-                        "decoding: sparkle repair {}, adaptive comb {}, smooth lines {}",
+                    (
+                        opts.repair,
+                        opts.adaptive_comb,
+                        opts.smooth_lines,
+                        opts.denoise,
+                        opts.edge_colour,
+                        opts.still_weave,
+                    ) = (
                         o.repair,
                         o.adaptive_comb,
-                        o.smooth_lines
+                        o.smooth_lines,
+                        o.denoise,
+                        o.edge_colour,
+                        o.still_weave,
                     );
+                    log::info!(
+                        "decoding: sparkle repair {}, adaptive comb {}, smooth lines {}, noise reduction {}, clean OSD colour {}, still weave {}",
+                        o.repair,
+                        o.adaptive_comb,
+                        o.smooth_lines,
+                        o.denoise,
+                        o.edge_colour,
+                        o.still_weave
+                    );
+                    let sw = fpv_dsp::decoder::Switches {
+                        repair: o.repair,
+                        adaptive_comb: o.adaptive_comb,
+                        smooth_lines: o.smooth_lines,
+                        colour: opts.colour,
+                        denoise: o.denoise,
+                        edge_colour: o.edge_colour,
+                        still_weave: o.still_weave,
+                    };
                     match &mut dec {
-                        Some(Dec::One(d)) => {
-                            d.set_live_opts(o.repair, o.adaptive_comb, o.smooth_lines, opts.colour)
-                        }
-                        Some(Dec::Two(t)) => {
-                            t.set_live_opts(o.repair, o.adaptive_comb, o.smooth_lines, opts.colour)
-                        }
+                        Some(Dec::One(d)) => d.set_live_opts(sw),
+                        Some(Dec::Two(t)) => t.set_live_opts(sw),
                         None => {}
                     }
                 }
@@ -1007,6 +1095,14 @@ fn demod_loop(
     let mut last_iq = Cf32::new(0.0, 0.0);
     let mut fill = vec![Cf32::new(0.0, 0.0); BANK_SAMPLES];
     let mut iq = vec![Cf32::new(0.0, 0.0); BANK_SAMPLES];
+    // the two antennas, before they are combined
+    let mut comb = Combiner::new(Antennas::Both);
+    let mut iq_a = vec![Cf32::new(0.0, 0.0); BANK_SAMPLES];
+    let mut iq_b = vec![Cf32::new(0.0, 0.0); BANK_SAMPLES];
+    // the live spectrum, averaged in power
+    let mut psd = Psd::new(SPECTRUM_FFT);
+    let mut spec_avg: Vec<f64> = Vec::new();
+    let (mut t_spec, mut t_spec_pub) = (Instant::now(), Instant::now());
     let (mut e2, mut n_e2) = (0f64, 0u64);
     let mut t_report = Instant::now();
     let (mut found, mut t_rescan) = (false, Instant::now());
@@ -1029,6 +1125,12 @@ fn demod_loop(
             } => {
                 fs = f;
                 expect_hz = x;
+                spec_avg.clear();
+                {
+                    let mut s = shared.status.lock().unwrap();
+                    s.spectrum = None;
+                    s.snr_db = None;
+                }
                 fe = None;
                 found = false;
                 scan.clear();
@@ -1059,12 +1161,56 @@ fn demod_loop(
                     shared.status.lock().unwrap().filled += u64::from(lost);
                     n_banks += u64::from(lost); // (demodulated too: they count in its load)
                 }
-                for (s, w) in iq.iter_mut().zip(b.as_chunks::<8>().0) {
-                    let w = u64::from_le_bytes(*w);
-                    *s = Cf32::new(la_i(w) as f32, la_q(w) as f32);
+                let mode = antennas_of(shared.antennas.load(Ordering::Relaxed));
+                if mode == Antennas::A {
+                    for (s, w) in iq.iter_mut().zip(b.as_chunks::<8>().0) {
+                        let w = u64::from_le_bytes(*w);
+                        *s = Cf32::new(la_i(w) as f32, la_q(w) as f32);
+                    }
+                } else {
+                    // path B sits above path A in each word (DMA_BOTH_PATHS)
+                    for ((sa, sb), w) in iq_a.iter_mut().zip(&mut iq_b).zip(b.as_chunks::<8>().0) {
+                        let w = u64::from_le_bytes(*w);
+                        *sa = Cf32::new(la_i(w) as f32, la_q(w) as f32);
+                        *sb = Cf32::new(la_i(w >> 24) as f32, la_q(w >> 24) as f32);
+                    }
+                    comb.mode = mode;
+                    comb.combine(&iq_a, &iq_b, &mut iq);
                 }
                 let _ = pool.try_send(b);
                 last_iq = iq[BANK_SAMPLES - 1];
+                if t_spec.elapsed() >= SPECTRUM_EVERY {
+                    t_spec = Instant::now();
+                    psd.reset();
+                    psd.add(&iq);
+                    let db = psd.db();
+                    if spec_avg.len() != db.len() {
+                        spec_avg = vec![0.0; db.len()];
+                    }
+                    let first = spec_avg.iter().all(|&x| x == 0.0);
+                    // full scale: a full-scale tone in one bin (12-bit I and Q, Hann window: gain n/2)
+                    let fsc = 2048.0 * 2048.0 * (SPECTRUM_FFT as f64 / 2.0).powi(2);
+                    for (a, &d) in spec_avg.iter_mut().zip(&db) {
+                        let l = 10f64.powf(f64::from(d) / 10.0) / fsc;
+                        *a = if first { l } else { 0.75 * *a + 0.25 * l };
+                    }
+                    if t_spec_pub.elapsed() >= SPECTRUM_PUBLISH {
+                        t_spec_pub = Instant::now();
+                        let db: Vec<f32> = spec_avg
+                            .iter()
+                            .map(|&p| (10.0 * (p + 1e-20).log10()) as f32)
+                            .collect();
+                        let mut s = shared.status.lock().unwrap();
+                        let carrier = s.carrier_found.then_some(s.offset_hz);
+                        s.snr_db = carrier.map(|c| fpv_dsp::spectrum::snr_db(&db, fs, c, 5e6));
+                        s.spectrum = Some(std::sync::Arc::new(LiveSpectrum {
+                            centre_mhz: s.centre_mhz,
+                            fs,
+                            db,
+                            carrier_hz: carrier,
+                        }));
+                    }
+                }
                 for s in &iq {
                     e2 += f64::from(s.norm_sqr());
                 }
@@ -1126,6 +1272,9 @@ fn demod_loop(
                     // full scale is the 12-bit LA value (2048) on each of I and Q
                     s.power_dbfs =
                         (10.0 * (e2 / n_e2 as f64 / (2.0 * 2048.0 * 2048.0)).log10()) as f32;
+                    s.diversity = (antennas_of(shared.antennas.load(Ordering::Relaxed))
+                        == Antennas::Both)
+                        .then(|| comb.stats());
                     (e2, n_e2) = (0.0, 0);
                     t_report = Instant::now();
                 }

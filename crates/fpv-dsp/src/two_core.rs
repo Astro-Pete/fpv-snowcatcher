@@ -24,7 +24,7 @@ struct Block {
     /// The track half's values after it tracked this block.
     publ: Published,
     /// New live switches for the track half, applied before this block (`TwoCore::set_live_opts`).
-    opts: Option<(bool, bool, bool, bool)>,
+    opts: Option<crate::decoder::Switches>,
 }
 
 #[derive(Default)]
@@ -44,7 +44,7 @@ pub struct TwoCore {
     first: Published,
     filter_busy: Duration,
     /// Switches to send with the next block.
-    pending: Option<(bool, bool, bool, bool)>,
+    pending: Option<crate::decoder::Switches>,
 }
 
 impl Decoder {
@@ -72,8 +72,8 @@ impl Decoder {
                 on_start();
                 let mut dec = self;
                 while let Ok(mut b) = rx.recv() {
-                    if let Some((r, a, s, c)) = b.opts.take() {
-                        dec.set_live_opts(r, a, s, c);
+                    if let Some(s) = b.opts.take() {
+                        dec.set_live_opts(s);
                     }
                     let t0 = Instant::now();
                     if b.bad.is_empty() {
@@ -113,15 +113,9 @@ impl Decoder {
 
 impl TwoCore {
     /// As `Decoder::set_live_opts`: the filter half's switch now, the track half's with the next block.
-    pub fn set_live_opts(
-        &mut self,
-        repair: bool,
-        adaptive_comb: bool,
-        smooth_lines: bool,
-        colour: bool,
-    ) {
-        self.filt.adaptive = adaptive_comb;
-        self.pending = Some((repair, adaptive_comb, smooth_lines, colour));
+    pub fn set_live_opts(&mut self, s: crate::decoder::Switches) {
+        self.filt.adaptive = s.adaptive_comb;
+        self.pending = Some(s);
     }
 
     /// Discriminator output (MHz) -> pictures, as `Decoder::decode`.

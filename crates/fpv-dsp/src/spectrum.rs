@@ -116,6 +116,40 @@ impl Psd {
     }
 }
 
+/// Signal to noise (dB) of a video carrier at `carrier_hz` from the centre, from a spectrum as `Psd::db` gives it
+/// (fftshifted, across `fs`): the mean power within +-`half_hz` of the carrier over the noise floor (a low
+/// percentile of the usable part: clear of the chip's DC notch and the band edges, the carrier taking less than
+/// half of it).
+pub fn snr_db(db: &[f32], fs: f64, carrier_hz: f64, half_hz: f64) -> f32 {
+    let n = db.len();
+    if n < 16 {
+        return 0.0;
+    }
+    let bin_hz = fs / n as f64;
+    let bin = |hz: f64| {
+        ((hz / bin_hz) + n as f64 / 2.0)
+            .round()
+            .clamp(0.0, n as f64 - 1.0) as usize
+    };
+    let lin = |d: f32| 10f64.powf(f64::from(d) / 10.0);
+    let edge = 0.45 * fs;
+    let mut usable: Vec<f32> = (bin(-edge)..=bin(edge))
+        .filter(|&k| ((k as f64 - n as f64 / 2.0) * bin_hz).abs() > 0.6e6)
+        .map(|k| db[k])
+        .collect();
+    if usable.is_empty() {
+        return 0.0;
+    }
+    usable.sort_unstable_by(f32::total_cmp);
+    let floor = lin(usable[usable.len() / 5]);
+    let (a, b) = (
+        bin((carrier_hz - half_hz).max(-edge)),
+        bin((carrier_hz + half_hz).min(edge)),
+    );
+    let sig = db[a..=b].iter().map(|&d| lin(d)).sum::<f64>() / (b - a + 1) as f64;
+    (10.0 * (sig / floor).log10()).max(0.0) as f32
+}
+
 /// A hump in the spectrum that looks like an FM video carrier (3.5..24 MHz wide at floor + 6 dB).
 #[derive(Debug, Clone, Copy)]
 pub struct Hump {

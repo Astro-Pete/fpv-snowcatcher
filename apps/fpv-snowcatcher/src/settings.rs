@@ -11,6 +11,26 @@ use serde::{Deserialize, Serialize};
 
 use crate::picture::Adjust;
 
+/// Which of the adapter's two antennas the picture comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Antenna {
+    First,
+    Second,
+    /// Both, combined (diversity).
+    #[default]
+    Both,
+}
+
+impl Antenna {
+    pub fn radio(self) -> fpv_radio::Antennas {
+        match self {
+            Antenna::First => fpv_radio::Antennas::A,
+            Antenna::Second => fpv_radio::Antennas::B,
+            Antenna::Both => fpv_radio::Antennas::Both,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ShotFormat {
     #[default]
@@ -42,8 +62,20 @@ pub struct Settings {
     pub sparkle_repair: bool,
     pub adaptive_comb: bool,
     pub smooth_lines: bool,
+    /// Noise reduction: still parts of the picture blended with the last picture.
+    pub noise_reduction: bool,
+    /// Clean OSD colour: the colour fringes beside OSD text faded out.
+    pub clean_osd_colour: bool,
+    /// Still weave: full vertical detail where nothing moves (with smooth lines).
+    pub still_weave: bool,
     /// The receiver's fixed gain, dB.
     pub gain_db: u32,
+    pub antenna: Antenna,
+    /// Show the signal meter (M).
+    pub show_meter: bool,
+    /// Sound the low-signal alarm under `alarm_db` of signal to noise.
+    pub alarm: bool,
+    pub alarm_db: f32,
     /// Start recording when a picture appears, stop a few seconds after it goes.
     pub auto_record: bool,
     /// Seconds of picture before the record button kept in the recording (0: off).
@@ -62,7 +94,14 @@ impl Default for Settings {
             sparkle_repair: true,
             adaptive_comb: false,
             smooth_lines: true,
+            noise_reduction: true,
+            clean_osd_colour: true,
+            still_weave: true,
             gain_db: 30,
+            antenna: Antenna::Both,
+            show_meter: true,
+            alarm: false,
+            alarm_db: crate::meter::DEFAULT_ALARM_DB,
             auto_record: false,
             preroll_secs: 0,
             shot_format: ShotFormat::Png,
