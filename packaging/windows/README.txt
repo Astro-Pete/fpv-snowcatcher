@@ -22,8 +22,9 @@ Getting started
    adapter plugged in, run Zadig again (WinUSB, Replace Driver), and start the app again. Windows
    remembers it for that port; another port needs the same once more.
    If Windows keeps putting the Wi-Fi driver back (Windows Update installed a newer Realtek one):
-   turn off automatic driver downloads (Advanced system settings > Hardware > Device Installation
-   Settings > No), remove the Realtek package with pnputil, then Zadig again: user guide section 4.3.
+   double-click fix-windows-driver.cmd in this folder. It shows what it will change and asks first:
+   it stops Windows Update downloading drivers, removes the Realtek package for the adapter, and
+   puts the adapter back on WinUSB (user guide section 4.3).
    While it has WinUSB the adapter no longer works as Wi-Fi on this PC. To undo: Device Manager >
    the adapter > Uninstall device (tick delete driver), then replug it.
 

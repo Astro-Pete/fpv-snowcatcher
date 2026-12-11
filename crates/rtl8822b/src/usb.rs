@@ -34,7 +34,7 @@ pub enum UsbError {
     /// After the USB 3 switch: the adapter comes back as a new device (USB 3 is a different port to Windows), and
     /// Windows gives that its Wi-Fi driver, so WinUSB is needed once more, for the USB 3 device.
     #[error(
-        "the adapter switched to USB 3, and Windows gave it the Wi-Fi driver again (to Windows, the adapter on USB 3 is a new device). Leave it plugged in, run Zadig again and install WinUSB for it (Options > List All Devices). That is needed once for each USB port; if Windows keeps putting the Wi-Fi driver back, see the user guide, section 4.3."
+        "the adapter switched to USB 3, and Windows gave it the Wi-Fi driver again (to Windows, the adapter on USB 3 is a new device). Leave it plugged in, run Zadig again and install WinUSB for it (Options > List All Devices). That is needed once for each USB port; if Windows keeps putting the Wi-Fi driver back, run fix-windows-driver.cmd in the app's folder."
     )]
     WrongDriverUsb3,
     #[error("USB: {0}")]

@@ -85,7 +85,8 @@ Want to check your adapter first? The [kepyur web app](https://gilankpam.github.
 4. **The first time on each port,** the app switches the adapter to USB 3. Windows sees that as a new device and
    gives it the Wi-Fi driver again, and the app says so. Leave the adapter plugged in, run Zadig again (WinUSB), and
    start the app again. Windows remembers this for that port. If Windows keeps putting the Wi-Fi driver back, see
-   the user guide, section 4.3 (turn off automatic driver downloads and remove the Realtek driver package).
+   the user guide, section 4.3: double-click `fix-windows-driver.cmd` in the app's folder (it turns off automatic
+   driver downloads, removes the Realtek driver package and puts the adapter back on WinUSB, asking first).
 
 ### macOS: ready-made download
 

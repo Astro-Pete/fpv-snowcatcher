@@ -45,10 +45,21 @@ jobs:
           # Realtek's licence travels with the firmware (redistribution needs its notice)
           Copy-Item firmware\LICENCE.rtlwifi-firmware.txt "$dist\firmware"
           Copy-Item packaging\windows\README.txt $dist
+          # the driver fix: checked to parse, then shipped beside the exe
+          $tokens = $null; $errs = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path packaging\windows\fix-windows-driver.ps1), [ref]$tokens, [ref]$errs)
+          if ($errs.Count -gt 0) { $errs | Out-Host; throw "fix-windows-driver.ps1 does not parse" }
+          Copy-Item packaging\windows\fix-windows-driver.ps1, packaging\windows\fix-windows-driver.cmd $dist
           Copy-Item "docs\user-guide\FPV_Snowcatcher V*.pdf" "$dist\FPV_Snowcatcher User Guide.pdf"
-          & "$dist\fpv-snowcatcher.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw "the exe does not run" }
-          & "$dist\fpv-snowcatcher.exe" channels
+          # a windowed program: PowerShell does not wait for one (or set $LASTEXITCODE), so wait for it here,
+          # its output in a file (the exe writes to redirected output)
+          foreach ($cmd in @("--version", "channels")) {
+            $p = Start-Process -FilePath "$dist\fpv-snowcatcher.exe" -ArgumentList $cmd -Wait -NoNewWindow -PassThru `
+              -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+            Get-Content out.txt, err.txt | Out-Host
+            if ($p.ExitCode -ne 0) { throw "the exe does not run ($($cmd): exit code $($p.ExitCode))" }
+          }
+          Remove-Item out.txt, err.txt
           Remove-Item -Force -ErrorAction SilentlyContinue "$dist\fpv-snowcatcher.log"
           New-Item -ItemType Directory -Force out | Out-Null
           Compress-Archive -Path $dist -DestinationPath "out\$name.zip"

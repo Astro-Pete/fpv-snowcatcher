@@ -139,7 +139,11 @@ Windows normally gives the adapter its Wi-Fi driver. FPV_Snowcatcher needs the g
 
 Windows remembers this for that USB port. Using a different port needs the same two steps once more.
 
-**If Windows keeps putting the Wi-Fi driver back.** On some PCs Windows Update has installed a newer Realtek driver for the adapter. Windows then picks that driver again each time the adapter restarts, and the app restarts it every time it opens it. To stop this:
+**If Windows keeps putting the Wi-Fi driver back.** On some PCs Windows Update has installed a newer Realtek driver for the adapter. Windows then picks that driver again each time the adapter restarts, and the app restarts it every time it opens it.
+
+**The easy way:** double-click **fix-windows-driver.cmd** in the app's folder. It shows the adapter's driver and the driver packages for it, explains what it will change and asks first. Windows then asks for administrator rights. It does the three steps below, and puts the adapter back on the WinUSB driver Zadig or PlayRX installed. Running `fix-windows-driver.cmd -Check` only shows the drivers, and `-Restore` lets Windows Update download drivers again.
+
+**By hand:**
 
 1. **Stop Windows downloading drivers:** Control Panel > System > **Advanced system settings** > Hardware > **Device Installation Settings** > **No**. This applies to every device on the PC: new drivers then come only from installing them yourself.
 2. **Remove the Realtek driver package.** In a command prompt opened with **Run as administrator**, run `pnputil /enum-drivers`. Find the entry whose provider is **Realtek** and whose class is **Net** (the adapter's Wi-Fi driver), note its published name (`oemNN.inf`), and run `pnputil /delete-driver oemNN.inf /uninstall /force`. Leave any Realtek entry that belongs to another device, such as the PC's own Wi-Fi card.

@@ -18,6 +18,8 @@ FPV_Snowcatcher on Windows 10 / 11
      USB 3, which Windows treats as a new device and gives the Wi-Fi driver again (the app
      says so). Leave it plugged in, run Zadig again (WinUSB), and start the app again.
      Windows remembers this for that port; another port needs it once more.
+   - If Windows keeps putting the Wi-Fi driver back: double-click fix-windows-driver.cmd in
+     dist\FPV_Snowcatcher (user guide section 4.3).
    - Note: while it has WinUSB the adapter no longer works as Wi-Fi on this PC.
      To undo: Device Manager > the device > Uninstall device (tick delete driver), replug.
 
