@@ -2,8 +2,9 @@
 File: FPV_Snowcatcher User Guide.md
 Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_user_guide_pdf.py builds it)
 Created: 2026-12-11 15:20 (UTC)
-Last modified: 2026-12-11 22:15 (UTC)
+Last modified: 2026-12-11 22:50 (UTC)
 Change log:
+  2026-12-11 22:50 - Still weave off by default (it froze the picture now and then on an older PC)
   2026-12-11 22:15 - Still weave (7.5 and 7.13)
   2026-12-11 21:50 - Clean OSD colour (7.5 and 7.12)
   2026-12-11 21:30 - Noise reduction (7.5 and 7.11); key M shows or hides the signal meter
@@ -358,7 +359,7 @@ Click **⚙ Settings** in the control bar, or press **O**. Changes take effect a
 | Clean OSD colour | Removes the coloured fringes beside OSD text (section 7.12). On by default |
 | Noise reduction | Calms the noise in still parts of the picture (section 7.11). On by default |
 | Smooth lines | Fills in the lines between each field along edges, so slopes don't look stepped. On by default |
-| Still weave | With smooth lines: full detail from top to bottom where nothing moves (section 7.13). On by default |
+| Still weave | With smooth lines: full detail from top to bottom where nothing moves (section 7.13). Off by default |
 | Gain | The receiver's gain, 0–48 dB (30 by default). Lower it if a quad very close by gives a torn or noisy picture; raise it for more range. The picture returns about a tenth of a second after a change |
 | Antennas | Both (the default), or the 1st or 2nd alone (section 7.7) |
 | Signal alarm | Beep when the signal gets weak, and the level it sounds at (section 7.10) |
@@ -429,9 +430,9 @@ On a recording of the Mobula6's OSD, it halved the false colour around the text.
 
 An analog camera sends each picture as two fields: one with the odd lines, one with the even lines, a 60th (NTSC) or 50th (PAL) of a second apart. The app shows every field as soon as it arrives, for the lowest delay, and **Smooth lines** fills in the lines between from the lines above and below. Filling in can't add detail, so thin horizontal strokes, like the tops of OSD letters, come out a little soft.
 
-With **Still weave** on (the default, with smooth lines), the app checks each part of the picture for movement against the same field a picture earlier. Where nothing has moved, the lines between are the other field's real lines instead, so OSD text and a still scene get their full detail from top to bottom. Where something moves, the lines are filled in as before, so moving edges never break up into combs. A sharp edge that wobbles by a fraction of a pixel, as analog edges do, isn't counted as movement.
+With **Still weave** on (it is off by default, and needs smooth lines), the app checks each part of the picture for movement against the same field a picture earlier. Where nothing has moved, the lines between are the other field's real lines instead, so OSD text and a still scene get their full detail from top to bottom. Where something moves, the lines are filled in as before, so moving edges never break up into combs. A sharp edge that wobbles by a fraction of a pixel, as analog edges do, isn't counted as movement.
 
-It adds no delay and costs about 1.5% of one processor core. It ports PlayRX's still weave.
+It adds no delay and costs about 1.5% of one processor core. It ports PlayRX's still weave. It is off by default because on an older Intel i7 PC the picture froze now and then with it on; if you see that, turn it off again.
 
 ---
 

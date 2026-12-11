@@ -42,8 +42,8 @@ WinUSB driver, USB 3, every feature and troubleshooting.
 - **Noise reduction**: still parts of the picture (OSD text, sky) calmed over several pictures, with no trails
   or delay.
 - **Clean OSD colour**: the pink and green fringes beside OSD text removed.
-- **Still weave**: full detail from top to bottom on OSD text and anything holding still, with moving parts
-  filled in as before.
+- **Still weave** (optional): full detail from top to bottom on OSD text and anything holding still, with
+  moving parts filled in as before.
 - **Keeps the screen awake** while there is a picture.
 - **Scan**: all 48 channels (Raceband, Fatshark, Boscam A/B/E, Lowband) in about 1.5 s, shown as a grid; Wi-Fi
   networks on the same frequencies are recognised and marked.

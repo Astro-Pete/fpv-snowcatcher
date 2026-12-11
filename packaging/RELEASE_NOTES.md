@@ -31,7 +31,7 @@ Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core
 - **Low-signal alarm** (in the settings): beeps and flashes LOW SIGNAL when the signal falls under a level you set, after it has been good.
 - **Noise reduction** (on by default, in the settings): still parts of the picture calmed over several pictures, with no trails or delay. A port of PlayRX's denoise.
 - **Clean OSD colour** (on by default, in the settings): the pink and green fringes beside OSD text removed. A port of PlayRX's clean edge colour.
-- **Still weave** (on by default, in the settings): where nothing moves, the lines between each field's are the other field's real lines, for full detail on OSD text. A port of PlayRX's still weave.
+- **Still weave** (off by default, in the settings): where nothing moves, the lines between each field's are the other field's real lines, for full detail on OSD text. A port of PlayRX's still weave.
 - **M** shows or hides the signal meter.
 - **Keeps the display awake** while there is a picture.
 

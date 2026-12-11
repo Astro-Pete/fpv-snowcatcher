@@ -96,7 +96,7 @@ impl Default for Settings {
             smooth_lines: true,
             noise_reduction: true,
             clean_osd_colour: true,
-            still_weave: true,
+            still_weave: false, // froze the picture now and then on an older i7 PC
             gain_db: 30,
             antenna: Antenna::Both,
             show_meter: true,

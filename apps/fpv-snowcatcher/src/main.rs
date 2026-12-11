@@ -607,7 +607,7 @@ fn bench(seconds: f64, lost_pct: f64) -> Result<()> {
         smooth_lines: true,
         denoise: true,
         edge_colour: true,
-        still_weave: true,
+        still_weave: false,
         ..Default::default()
     };
     // as live: the front end demodulates; the decoder (on two threads: its filter half here, its track half on a
