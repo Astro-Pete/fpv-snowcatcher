@@ -54,9 +54,13 @@ must collect its data without pausing. Things that help, best first:
   - Close other heavy programs (browsers with video, games, downloads).
 
 Window test: double-click window-test-windows.cmd (quad on R8, FPV_Snowcatcher closed). It opens the live
-picture three times for 30 s each (the normal window; a plain Direct3D 11 window drawn the way PlayRX draws;
-the normal window with the picture not drawn; each closes by itself), prints the data blocks each lost, and
-saves window-test-*.log next to the app: send all three.
+picture three times for 30 s each (the app, drawn with Direct3D 11; the app with its old wgpu window; a plain
+Direct3D 11 picture-only window; each closes by itself), prints the data blocks each lost, and saves
+window-test-*.log next to the app: send all three.
+
+Graphics: on Windows the app's window is drawn with Direct3D 11, which disturbs the USB stream least. To use the
+older wgpu window instead (for a comparison, or if a PC shows a problem with Direct3D 11), set FPV_RENDERER=wgpu
+before starting it (FPV_RENDERER=glow: OpenGL).
 
 Engine test: double-click engine-test-windows.cmd (quad on R8, FPV_Snowcatcher closed). It runs the live
 engine with no window for 20 s, then the USB link alone for 20 s, and saves engine-test.log and

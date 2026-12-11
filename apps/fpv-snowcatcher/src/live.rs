@@ -96,6 +96,18 @@ struct App {
     toast: Option<(String, Color32, Instant)>,
 }
 
+/// What the app starts with, whichever window it runs in.
+#[derive(Clone)]
+struct Init {
+    settings: Settings,
+    channel: Channel,
+    gain_db: u32,
+    fullscreen: bool,
+    seconds: Option<u64>,
+    vsync: bool,
+    no_video: bool,
+}
+
 pub fn run(o: Options) -> Result<()> {
     let viewport = egui::ViewportBuilder::default()
         .with_title("FPV_Snowcatcher")
@@ -106,6 +118,44 @@ pub fn run(o: Options) -> Result<()> {
             height: 256,
         })
         .with_fullscreen(o.fullscreen);
+    let mut settings = Settings::load();
+    let channel = o
+        .channel
+        .or_else(|| Channel::parse(&settings.channel))
+        .unwrap_or_else(|| Channel::parse("R8").unwrap());
+    settings.channel = channel.to_string();
+    let init = Init {
+        settings,
+        channel,
+        gain_db: o.gain_db,
+        fullscreen: o.fullscreen,
+        seconds: o.seconds,
+        vsync: o.vsync,
+        no_video: o.no_video,
+    };
+    // Windows: the window is drawn with Direct3D 11 (fpv-d3d), which on the AMD mini PC cost the USB stream a
+    // fifth of the data the wgpu window did. FPV_RENDERER=wgpu (or glow) keeps the wgpu (or OpenGL) window, and if
+    // Direct3D 11 cannot start at all the wgpu window is used.
+    #[cfg(windows)]
+    if std::env::var_os("FPV_RENDERER").is_none() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let started = Arc::new(AtomicBool::new(false));
+        let (i, s) = (init.clone(), started.clone());
+        let r = fpv_d3d::run_egui(viewport.clone(), o.vsync, move |ctx| {
+            s.store(true, Ordering::Relaxed);
+            Box::new(make_app(ctx, i))
+        });
+        match r {
+            Err(e) if !started.load(Ordering::Relaxed) => {
+                log::warn!("Direct3D 11 window failed ({e:#}): using the wgpu window instead");
+            }
+            r => return r,
+        }
+    }
+    run_eframe(viewport, init)
+}
+
+fn run_eframe(viewport: egui::ViewportBuilder, init: Init) -> Result<()> {
     // Windows: the graphics API (WGPU_BACKEND set by the user still wins).
     #[cfg(windows)]
     if std::env::var_os("WGPU_BACKEND").is_none() {
@@ -126,7 +176,7 @@ pub fn run(o: Options) -> Result<()> {
     }
     let mut wgpu = eframe::egui_wgpu::WgpuConfiguration::default();
     wgpu.surface = eframe::egui_wgpu::SurfaceConfig {
-        present_mode: if o.vsync {
+        present_mode: if init.vsync {
             eframe::wgpu::PresentMode::AutoVsync
         } else {
             eframe::wgpu::PresentMode::AutoNoVsync
@@ -143,104 +193,108 @@ pub fn run(o: Options) -> Result<()> {
             eframe::Renderer::Wgpu
         },
         glow_options: eframe::egui_glow::GlowConfiguration {
-            vsync: o.vsync,
+            vsync: init.vsync,
             ..Default::default()
         },
         wgpu_options: wgpu,
         ..Default::default()
     };
-    let mut settings = Settings::load();
-    let channel = o
-        .channel
-        .or_else(|| Channel::parse(&settings.channel))
-        .unwrap_or_else(|| Channel::parse("R8").unwrap());
-    settings.channel = channel.to_string();
-    let (gain_db, fullscreen) = (o.gain_db, o.fullscreen);
     eframe::run_native(
         "fpv-snowcatcher",
         native,
-        Box::new(move |cc| {
-            let latest = Arc::new(Mutex::new(Latest::default()));
-            let rec: Arc<Mutex<Option<Recorder>>> = Arc::new(Mutex::new(None));
-            let ctx = cc.egui_ctx.clone();
-            // each finished picture: counted, and recorded if a recording is on
-            let (frame_latest, frame_rec) = (latest.clone(), rec.clone());
-            let on_frame = Arc::new(move |f: &Frame| {
-                frame_latest.lock().unwrap().fields += 1;
-                if let Some(r) = frame_rec.lock().unwrap().as_mut() {
-                    r.push(f.data, f.width, f.height);
-                }
-            });
-            // each finished row goes straight into the shared picture; the next repaint uploads the new rows
-            let lines_latest = latest.clone();
-            let on_lines = Arc::new(move |li: &Lines| {
-                {
-                    let mut l = lines_latest.lock().unwrap();
-                    let rowb = li.width * 4;
-                    if l.rgba.len() != li.data.len() || l.width != li.width {
-                        l.rgba = li.data.to_vec();
-                        (l.width, l.height) = (li.width, li.height);
-                        l.dirty = (0, li.height);
-                    } else {
-                        l.rgba[li.y0 * rowb..li.y1 * rowb]
-                            .copy_from_slice(&li.data[li.y0 * rowb..li.y1 * rowb]);
-                        l.dirty = if l.dirty.0 >= l.dirty.1 {
-                            (li.y0, li.y1)
-                        } else {
-                            (l.dirty.0.min(li.y0), l.dirty.1.max(li.y1))
-                        };
-                    }
-                    l.at = Some(Instant::now());
-                }
-                ctx.request_repaint();
-            });
-            let live = Live::start(
-                LiveConfig {
-                    tx_mhz: u32::from(channel.mhz()),
-                    gain_db,
-                    decoder: DecoderOpts {
-                        repair: true,
-                        smooth_lines: true,
-                        ..Default::default()
-                    },
-                    frontend: FrontEndOpts {
-                        channel_filter: true,
-                    },
-                    on_lines: Some(on_lines),
-                },
-                on_frame,
-            );
-            settings.save();
-            Ok(Box::new(App {
-                live,
-                latest,
-                rec,
-                settings,
-                tex: None,
-                shown_at: None,
-                age_ms: 0.0,
-                rows_per_upload: 0.0,
-                fps: 0.0,
-                shown_fields: 0,
-                fps_t: Instant::now(),
-                channel,
-                gain_db,
-                overlay: true,
-                fullscreen,
-                log_t: Instant::now(),
-                timed: o.seconds,
-                vsync: o.vsync,
-                no_video: o.no_video,
-                timed_from: None,
-                scan_open: false,
-                scan_seen: 0,
-                free: None,
-                free_t: None,
-                toast: None,
-            }))
-        }),
+        Box::new(move |cc| Ok(Box::new(make_app(cc.egui_ctx.clone(), init)))),
     )
     .map_err(|e| anyhow::anyhow!("window: {e}"))
+}
+
+/// Starts the radio and builds the app; `ctx` is asked to repaint as picture rows come.
+fn make_app(ctx: egui::Context, i: Init) -> App {
+    let Init {
+        settings,
+        channel,
+        gain_db,
+        fullscreen,
+        seconds,
+        vsync,
+        no_video,
+    } = i;
+    let latest = Arc::new(Mutex::new(Latest::default()));
+    let rec: Arc<Mutex<Option<Recorder>>> = Arc::new(Mutex::new(None));
+    // each finished picture: counted, and recorded if a recording is on
+    let (frame_latest, frame_rec) = (latest.clone(), rec.clone());
+    let on_frame = Arc::new(move |f: &Frame| {
+        frame_latest.lock().unwrap().fields += 1;
+        if let Some(r) = frame_rec.lock().unwrap().as_mut() {
+            r.push(f.data, f.width, f.height);
+        }
+    });
+    // each finished row goes straight into the shared picture; the next repaint uploads the new rows
+    let lines_latest = latest.clone();
+    let on_lines = Arc::new(move |li: &Lines| {
+        {
+            let mut l = lines_latest.lock().unwrap();
+            let rowb = li.width * 4;
+            if l.rgba.len() != li.data.len() || l.width != li.width {
+                l.rgba = li.data.to_vec();
+                (l.width, l.height) = (li.width, li.height);
+                l.dirty = (0, li.height);
+            } else {
+                l.rgba[li.y0 * rowb..li.y1 * rowb]
+                    .copy_from_slice(&li.data[li.y0 * rowb..li.y1 * rowb]);
+                l.dirty = if l.dirty.0 >= l.dirty.1 {
+                    (li.y0, li.y1)
+                } else {
+                    (l.dirty.0.min(li.y0), l.dirty.1.max(li.y1))
+                };
+            }
+            l.at = Some(Instant::now());
+        }
+        ctx.request_repaint();
+    });
+    let live = Live::start(
+        LiveConfig {
+            tx_mhz: u32::from(channel.mhz()),
+            gain_db,
+            decoder: DecoderOpts {
+                repair: true,
+                smooth_lines: true,
+                ..Default::default()
+            },
+            frontend: FrontEndOpts {
+                channel_filter: true,
+            },
+            on_lines: Some(on_lines),
+        },
+        on_frame,
+    );
+    settings.save();
+    App {
+        live,
+        latest,
+        rec,
+        settings,
+        tex: None,
+        shown_at: None,
+        age_ms: 0.0,
+        rows_per_upload: 0.0,
+        fps: 0.0,
+        shown_fields: 0,
+        fps_t: Instant::now(),
+        channel,
+        gain_db,
+        overlay: true,
+        fullscreen,
+        log_t: Instant::now(),
+        timed: seconds,
+        vsync,
+        no_video,
+        timed_from: None,
+        scan_open: false,
+        scan_seen: 0,
+        free: None,
+        free_t: None,
+        toast: None,
+    }
 }
 
 fn gb(b: u64) -> String {
@@ -628,6 +682,31 @@ impl App {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frame_logic(ctx);
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 1.0]
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame_ui(ui);
+    }
+}
+
+#[cfg(windows)]
+impl fpv_d3d::FrameApp for App {
+    fn logic(&mut self, ctx: &egui::Context) {
+        self.frame_logic(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui) {
+        self.frame_ui(ui);
+    }
+}
+
+impl App {
+    fn frame_logic(&mut self, ctx: &egui::Context) {
         let (f, esc, h, up, down, left, right, q, r, s, a) = ctx.input(|i| {
             (
                 i.key_pressed(Key::F) || i.key_pressed(Key::F11),
@@ -750,11 +829,7 @@ impl eframe::App for App {
         ctx.request_repaint_after(Duration::from_millis(100));
     }
 
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        [0.0, 0.0, 0.0, 1.0]
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn frame_ui(&mut self, ui: &mut egui::Ui) {
         let full = ui.max_rect();
         let ctx = ui.ctx().clone();
         let st = self.live.status();

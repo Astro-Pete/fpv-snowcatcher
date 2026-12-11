@@ -1,6 +1,6 @@
 [package]
 name = "fpv-d3d"
-description = "Windows: the live picture drawn straight with Direct3D 11 (PlayRX's low-latency window), as a test."
+description = "Windows: the app's window drawn straight with Direct3D 11, the way PlayRX draws its low-latency window."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,7 +13,11 @@ anyhow.workspace = true
 log.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+egui.workspace = true
+egui-winit = { version = "0.38", default-features = false, features = ["clipboard", "links"] }
+winit = "0.30"
 windows = { version = "0.62", features = [
+    "Win32_Graphics_Direct3D_Fxc",
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
