@@ -31,6 +31,9 @@ const QUEUE_BANKS: usize = 256;
 /// the stream catches up by itself. 56 ends a run only when nearly all of the last 64 were lost; a lost link
 /// still times out.
 const MAX_DROP_BURST: u32 = if cfg!(windows) { 56 } else { 4 };
+/// Past MAX_DROP_BURST, a stall is ridden out as long as a usable bank came within this many (1 s at 40 MS/s):
+/// on the Windows test PC each restart this replaced cost ~0.15 s of picture for a stall of a few milliseconds.
+const RIDE_OUT_BANKS: u32 = 4883;
 const TRANSFER_DEPTH: usize = if cfg!(windows) { 1024 } else { 256 };
 /// Stream failures allowed within FAIL_WINDOW before streaming stops and waits for the user.
 const FAIL_LIMIT: usize = 8;
@@ -297,9 +300,9 @@ pub fn radio_thread_priority() {
     realtime_thread(true);
 }
 
-/// The stream settings the live engine uses on this OS (queued reads, tolerated drop bursts).
-pub fn stream_tuning() -> (usize, u32) {
-    (TRANSFER_DEPTH, MAX_DROP_BURST)
+/// The stream settings the live engine uses on this OS (queued reads, tolerated drop bursts, stall ride-out).
+pub fn stream_tuning() -> (usize, u32, u32) {
+    (TRANSFER_DEPTH, MAX_DROP_BURST, RIDE_OUT_BANKS)
 }
 
 fn set_state(shared: &Shared, s: RadioState) {
@@ -442,6 +445,7 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
         },
         depth: TRANSFER_DEPTH,
         max_drop_burst: MAX_DROP_BURST,
+        ride_out_banks: RIDE_OUT_BANKS,
         ..Default::default()
     };
     // stream failures over the last FAIL_WINDOW: too many and the USB link cannot carry the stream (port, hub,
@@ -566,6 +570,21 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
                 s.stream_drops = u64::from(st.mid_drops + st.start_late_skips);
             }
             if shared.stop.load(Ordering::Relaxed) {
+                // the capture is halted (stream::run); switch the receiver off too, so an adapter left plugged in
+                // sits idle until the next bring-up resets it (MACRXEN, REG_CR bit 7)
+                let quiet = dev
+                    .chip
+                    .r8(0x0100)
+                    .map(|cr| dev.chip.w8(0x0100, cr & !0x80))
+                    .and_then(|()| dev.chip.r8(0x0100));
+                log::info!(
+                    "closing: capture stopped, receiver {}",
+                    if matches!(quiet, Ok(cr) if cr & 0x80 == 0) {
+                        "off"
+                    } else {
+                        "not reachable"
+                    }
+                );
                 break;
             }
             if let Some(r) = recover {

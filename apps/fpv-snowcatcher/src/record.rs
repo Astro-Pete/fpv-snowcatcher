@@ -59,6 +59,7 @@ pub fn run(
         // the live engine's settings for this OS, so a USB test here says how the live view will stream
         depth: fpv_radio::live::stream_tuning().0,
         max_drop_burst: fpv_radio::live::stream_tuning().1,
+        ride_out_banks: fpv_radio::live::stream_tuning().2,
         ..Default::default()
     };
     let fs = cfg.fs();

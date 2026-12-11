@@ -111,6 +111,11 @@ pub struct StreamCfg {
     /// Banks that may be dropped within the last 64 before a run is called broken and ends (upstream: 4, as a
     /// chain). A host pause of P ms costs about P / 0.205 banks at 40 MS/s.
     pub max_drop_burst: u32,
+    /// Past `max_drop_burst`, the run carries on as long as a usable bank came within this many banks (0: it ends
+    /// at once, as upstream). The banks lost in a host stall are late, short or overwritten but still in step
+    /// (each bank's trailer checks its number), so riding the stall out loses only those banks, where a restart
+    /// lost ~0.15 s more and churned the USB stack. Broken framing still ends the run at once.
+    pub ride_out_banks: u32,
 }
 
 impl Default for StreamCfg {
@@ -122,6 +127,7 @@ impl Default for StreamCfg {
             pkt_timeout_ms: 200,
             skip_late: true,
             max_drop_burst: 4,
+            ride_out_banks: 0,
         }
     }
 }
@@ -161,6 +167,8 @@ pub struct StreamStats {
     pub start_retries: u32,
     pub start_late_skips: u32,
     pub mid_drops: u32,
+    /// Stalls ridden out past `max_drop_burst` (`StreamCfg::ride_out_banks`).
+    pub rode_out: u32,
     pub mended: u32,
     pub cut: u32,
     pub skipped: u32,
@@ -386,6 +394,12 @@ struct Drops {
     /// The banks dropped within the last DROP_WINDOW.
     recent: std::collections::VecDeque<u32>,
     limit: u32,
+    /// See `StreamCfg::ride_out_banks`.
+    ride_out: u32,
+    /// The last bank handed on whole.
+    last_good: u32,
+    /// Riding out a stall now (past `limit`), for one log line a stall.
+    riding: bool,
 }
 
 impl Drops {
@@ -403,7 +417,21 @@ impl Drops {
         }
         self.recent.push_back(s);
         if self.recent.len() as u32 > self.limit {
-            return false;
+            let gap = s.wrapping_sub(self.last_good);
+            if gap > self.ride_out {
+                return false;
+            }
+            if !self.riding {
+                self.riding = true;
+                st.rode_out += 1;
+                log::warn!(
+                    "stream: more than {} of the last {DROP_WINDOW} banks lost at bank {s}: riding it out ({} such this run)",
+                    self.limit,
+                    st.rode_out
+                );
+            }
+        } else {
+            self.riding = false;
         }
         st.mid_drops += 1;
         if st.mid_drops <= 4 || st.mid_drops.is_multiple_of(50) {
@@ -622,6 +650,9 @@ fn stream_loop(
     let mut drops = Drops {
         recent: std::collections::VecDeque::new(),
         limit: cfg.max_drop_burst,
+        ride_out: cfg.ride_out_banks,
+        last_good: 0,
+        riding: false,
     };
     let mut odd_k = 0u32;
     let mut seq: u32 = 0;
@@ -882,6 +913,7 @@ fn stream_loop(
         st.late_max_us = st.late_max_us.max(bi.late_us);
         st.ship_max_us = st.ship_max_us.max(bi.ship_us);
         st.end_max_us = st.end_max_us.max(bi.end_us);
+        drops.last_good = seq;
         if !on_bank(&bank, &bi) {
             return Ok(());
         }
