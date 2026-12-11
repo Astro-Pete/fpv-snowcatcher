@@ -19,7 +19,7 @@ $Root = Get-Location
 $Dist = Join-Path $Root "dist\FPV_Snowcatcher"
 $Fw = Join-Path $Root "firmware\rtw8822b_fw.bin"
 # Firmware v30.20.0, pinned to the linux-firmware commit that added it: the on-chip streamer is matched to this
-# exact build, and linux-firmware has since moved on to a newer one.
+# exact build, so a future linux-firmware update cannot change what the app loads.
 $FwUrl = "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/rtw88/rtw8822b_fw.bin?id=a50c068b4977be0845596e8294b47199ed2c5e2b"
 $FwSha = "a72da690597bfa99d8eb6fc2ab090d18d8ad92ac2befd35db1c9e3662d8d8418"
 # NASM assembles the H.264 encoder's x86 code: without it the encoder builds as plain C, several times slower,
@@ -63,10 +63,13 @@ Write-Host "== firmware"
 if (-not (Test-Path $Fw)) {
     Write-Host "downloading rtw8822b_fw.bin from linux-firmware"
     New-Item -ItemType Directory -Force -Path (Split-Path $Fw) | Out-Null
-    Invoke-WebRequest -Uri $FwUrl -OutFile $Fw -UseBasicParsing
+    # curl.exe (built into Windows 10 and 11), not Invoke-WebRequest: kernel.org answers browser-like clients,
+    # which PowerShell's downloader resembles, with a bot-check web page instead of the file.
+    & curl.exe -sSfL -o $Fw $FwUrl
+    if ($LASTEXITCODE -ne 0) { if (Test-Path $Fw) { Remove-Item $Fw }; throw "firmware download failed (curl.exe exit $LASTEXITCODE)" }
 }
 $got = (Get-FileHash -Algorithm SHA256 $Fw).Hash.ToLower()
-if ($got -ne $FwSha) { throw "firmware\rtw8822b_fw.bin has the wrong checksum ($got): delete it and run again" }
+if ($got -ne $FwSha) { Remove-Item $Fw; throw "firmware\rtw8822b_fw.bin has the wrong checksum ($got): run again (the bad download was deleted)" }
 
 Write-Host "== packaging"
 if (Test-Path $Dist) { Remove-Item -Recurse -Force $Dist }
