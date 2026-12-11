@@ -247,6 +247,7 @@ pub fn window_test(tx_mhz: u32, seconds: u64) -> Result<()> {
         LiveConfig {
             tx_mhz,
             gain_db: 30,
+            antennas: fpv_radio::Antennas::Both,
             decoder: DecoderOpts {
                 repair: true,
                 smooth_lines: true,
