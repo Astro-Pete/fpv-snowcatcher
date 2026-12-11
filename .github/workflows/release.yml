@@ -52,7 +52,9 @@ jobs:
           Remove-Item -Force -ErrorAction SilentlyContinue "$dist\fpv-snowcatcher.log"
           New-Item -ItemType Directory -Force out | Out-Null
           Compress-Archive -Path $dist -DestinationPath "out\$name.zip"
-          (Get-FileHash -Algorithm SHA256 "out\$name.zip").Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "out\$name.zip.sha256"
+          $hash = (Get-FileHash -Algorithm SHA256 "out\$name.zip").Hash.ToLower()
+          # Unix line ending, so sha256sum -c / shasum -c read it
+          [IO.File]::WriteAllText("$PWD\out\$name.zip.sha256", "$hash  $name.zip`n")
           Get-ChildItem -Recurse $dist | Select-Object FullName, Length
 
       - uses: actions/upload-artifact@v4
