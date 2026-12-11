@@ -1,0 +1,434 @@
+<!--
+File: FPV_Snowcatcher User Guide.md
+Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_user_guide_pdf.py builds it)
+Created: 2026-12-11 15:20 (UTC)
+Last modified: 2026-12-11 15:20 (UTC)
+Change log:
+  2026-12-11 15:20 - Version 0.1: first guide (hardware, adapter checks with the kepyur web app and PlayRX, the
+                     WinUSB driver by Zadig or PlayRX's installer, building the Mac app and the Windows exe, USB 3
+                     and replugging, live view, channels, scan and auto tune, DVR, recovery, troubleshooting, credits)
+-->
+
+# FPV_Snowcatcher — User Guide
+
+Version: 0.1
+
+---
+
+## 1. What FPV_Snowcatcher Does
+
+FPV_Snowcatcher shows the video from an **analog 5.8 GHz FPV drone** on a Mac or Windows PC, live and full screen, and records it to video files (a DVR).
+
+It needs no FPV receiver module. A cheap **RTL8812BU USB Wi-Fi adapter** is used as a radio receiver instead: a small program loaded onto the adapter's own processor streams the raw radio signal to the computer, about 320 MB a second over USB 3, and the app turns that signal into the PAL or NTSC picture in software.
+
+Typical uses:
+
+- Flying indoors with the picture on a TV, from a mini PC or a Mac connected to it.
+- Flying outside with a laptop.
+- Letting friends watch while you fly with goggles, and recording the flight.
+
+FPV_Snowcatcher is open source (GPL-2.0-only). It is a Rust port of several open-source projects, chiefly **fpvDROID**, which does the same on an Android phone; see section 15 for all of them and their links.
+
+> Safety: an FPV picture on a screen does not replace looking at the drone. Follow your local rules for flying by video (in the UK, FPV flying generally needs a competent observer next to you).
+
+---
+
+## 2. What You Need
+
+### 2.1 The Adapter
+
+An adapter with the **Realtek RTL8812BU** chip. These are known to work:
+
+| Adapter | USB ID | Notes |
+|---|---|---|
+| TP-Link Archer T3U Plus | 2357:0138 | Tested with this app (Mac and Windows) |
+| TP-Link Archer T4U v3 | 2357:0115 | Used by the upstream projects |
+| TP-Link Archer T3U | 2357:012d | Used by the upstream projects |
+| Other RTL8812BU adapters | 0bda:b812 | Realtek's own ID |
+
+**RTL8812AU adapters do not work** (a different chip, despite the similar name). Fit both of the adapter's aerials.
+
+### 2.2 The Computer
+
+| | Mac | Windows |
+|---|---|---|
+| System | macOS on Apple silicon (tested); Intel Macs should build too | Windows 10 or 11, 64-bit |
+| Processor | Any Apple silicon Mac | AVX2 support: every AMD Ryzen, Intel Core from 2013 on, Intel N100. Some older or budget Celeron, Pentium and Atom chips cannot run it |
+| USB | A USB 3 (or USB-C) port | A USB 3 port: blue, or marked SS. A rear port on desktops and mini PCs |
+| Driver | None needed | The WinUSB driver, installed once (section 4.2) |
+
+The app uses about three quarters of one processor core to decode the picture. The Windows build includes a speed test (section 4.5).
+
+### 2.3 The Drone
+
+Any **analog** 5.8 GHz video transmitter (PAL or NTSC), on one of the standard channels (section 8). Digital systems (DJI, Walksnail, HDZero) are not supported.
+
+---
+
+## 3. Checking the Adapter First (Optional)
+
+Two ready-made programs can confirm that your adapter, its port and your drone work before you build anything. Both come from the projects FPV_Snowcatcher is based on. Only one program can use the adapter at a time, so **close them before starting FPV_Snowcatcher**.
+
+### 3.1 The kepyur Web App (Mac or Windows)
+
+1. Plug the adapter into a USB 3 port and power the drone.
+2. In **Chrome or Edge** (not Safari or Firefox), open [the kepyur web app](https://gilankpam.github.io/kepyur/).
+3. Click to connect, pick the adapter from the list and choose your drone's channel.
+
+A picture means the adapter, the port and the drone are all fine. On Windows the web app also needs the WinUSB driver (section 4.2).
+
+### 3.2 PlayRX (Windows)
+
+PlayRX is the Windows and Mac receiver app FPV_Snowcatcher takes its desktop design from.
+
+1. Download **PlayRX-Setup-0.9.3.43.exe** from [the PlayRX releases page](https://github.com/scerstt/PlayRX/releases/tag/v0.9.3.43). Use 0.9.3.43, the latest stable release; newer ones are betas.
+2. Run the installer. Windows SmartScreen may warn about an unsigned program: click **More info**, then **Run anyway**.
+3. The installer can also install the **WinUSB driver** for the adapter. Accepting it is one of the two ways of installing the driver that FPV_Snowcatcher needs (section 4.2).
+4. Start PlayRX. On the **Feeds** page add a feed on your drone's channel (for example R8, 5917 MHz), then watch the **Live** page.
+5. Quit PlayRX before starting FPV_Snowcatcher.
+
+PlayRX is also a useful comparison: if PlayRX shows a clean picture on a PC and FPV_Snowcatcher does not, the problem is in FPV_Snowcatcher; if both struggle, look at the PC's USB port or power settings (section 12).
+
+---
+
+## 4. Installing on Windows
+
+FPV_Snowcatcher is built from its source code on the PC that runs it. This takes a few one-off installs, then a double-click.
+
+### 4.1 One-Off Installs
+
+1. **Rust**: download and run `rustup-init.exe` from [rustup.rs](https://rustup.rs) and accept the defaults.
+2. **Microsoft C++ Build Tools**: download from [visualstudio.microsoft.com](https://visualstudio.microsoft.com/visual-cpp-build-tools/). In the installer tick **Desktop development with C++**.
+3. Restart the PC (or sign out and in) so Windows finds both.
+
+The build script downloads the rest itself, each checked against a known checksum: NASM (which makes the video recorder's encoder fast) and the adapter's Realtek firmware.
+
+### 4.2 The WinUSB Driver (Once)
+
+Windows normally gives the adapter its Wi-Fi driver. FPV_Snowcatcher needs the general-purpose **WinUSB** driver instead. Either way below works; you only need one.
+
+**Option A: PlayRX's installer.** Accept the driver install when installing PlayRX (section 3.2).
+
+**Option B: Zadig.**
+
+1. Plug the adapter into a USB 3 port.
+2. Download and run [Zadig](https://zadig.akeo.ie).
+3. Choose **Options > List All Devices**.
+4. Pick the adapter (it shows as an 802.11ac device; for the T3U Plus the USB ID is **2357 0138**).
+5. Choose **WinUSB** as the target driver and click **Replace Driver**.
+
+While it has WinUSB, the adapter no longer works as Wi-Fi on that PC. To undo it: **Device Manager >** the adapter **> Uninstall device**, tick to delete the driver, then unplug and replug it.
+
+### 4.3 Getting the Source
+
+Either download it from [GitHub](https://github.com/Astro-Pete/fpv-snowcatcher) (**Code > Download ZIP**) and unzip it somewhere simple such as `C:\fpv-snowcatcher`, or with Git:
+
+```
+git clone https://github.com/Astro-Pete/fpv-snowcatcher
+```
+
+### 4.4 Building the Exe
+
+Double-click **build-windows.cmd** in the project folder.
+
+- A window opens and shows the build. The first build takes several minutes; later ones are quicker.
+- It ends with **Built.** and opens the folder with the app, or with **BUILD FAILED** and the reason.
+- The window stays open until you press a key, so you can read or copy the messages.
+
+The app is `dist\FPV_Snowcatcher\fpv-snowcatcher.exe`, next to its firmware folder. Start it by double-clicking it (a shortcut on the desktop or taskbar is handy). A console window opens beside it: if the app cannot start, the console says why and waits for Enter.
+
+### 4.5 Speed Test
+
+Double-click **bench-windows.cmd** (no adapter needed). It decodes a test signal and says how many times faster than real time the PC decodes. The live app needs about **1.3x or more**; a Ryzen 7 mini PC manages about 2x.
+
+---
+
+## 5. Installing on macOS
+
+### 5.1 One-Off Installs
+
+1. **Xcode command line tools**: in Terminal run `xcode-select --install` and follow the prompts.
+2. **Rust**: from [rustup.rs](https://rustup.rs), run the install command it shows in Terminal and accept the defaults.
+
+No driver is needed on a Mac.
+
+### 5.2 Building the App
+
+In Terminal:
+
+```
+git clone https://github.com/Astro-Pete/fpv-snowcatcher
+cd fpv-snowcatcher
+scripts/build-macos-app.sh --install
+```
+
+This builds **FPV_Snowcatcher.app** and copies it into **Applications** (leave out `--install` to keep it in the project's `dist` folder only). It downloads the adapter's Realtek firmware from linux-firmware the first time, checked against a known checksum, and puts it inside the app.
+
+Start it from Applications or Launchpad like any app. The app is signed for your own Mac only; if you copy it to another Mac, open it there the first time with **right-click > Open**.
+
+When the adapter is first plugged in, macOS may ask whether to allow the accessory to connect: click **Allow**.
+
+---
+
+## 6. Plugging In and USB 3
+
+The adapter streams about 320 MB a second, which only **USB 3** can carry. Every time it is plugged in, the adapter starts in its slower USB 2 mode; FPV_Snowcatcher switches it to USB 3 as it starts. The adapter then disappears for a second or two and comes back on USB 3. On Windows this makes the disconnect and connect sounds once: that is normal.
+
+### 6.1 If the App Says No Adapter Was Found
+
+1. Check the adapter is plugged in, and on Windows that it has the WinUSB driver (section 4.2).
+2. Close anything else that may be using it: PlayRX, a browser tab with the kepyur web app, or another copy of FPV_Snowcatcher. A program holding the adapter makes the app report it as **in use by another program**.
+3. **Unplug the adapter, wait about five seconds, and plug it back in**, into a USB 3 port.
+4. Start the app again.
+
+### 6.2 If the App Says the Adapter Is on USB 2
+
+The message reads: *the adapter is on USB 2 and did not switch to USB 3*. The adapter could not come back in USB 3 mode, usually because the port, hub or cable is USB 2 only.
+
+1. Unplug the adapter and plug it straight into a **USB 3 port** (blue, or marked SS; on a desktop or mini PC, a rear port), without hubs or extension leads. A powered USB 3 hub is fine if you need one.
+2. Start the app again.
+
+### 6.3 Checking the Connection Yourself
+
+The `probe` command lists the adapters it finds and the USB link each is on:
+
+| System | Command |
+|---|---|
+| Mac (Terminal) | `/Applications/FPV_Snowcatcher.app/Contents/MacOS/fpv-snowcatcher probe` |
+| Windows (in the app's folder) | `fpv-snowcatcher.exe probe` |
+
+Straight after plugging in, `probe` shows **USB 2**: that is the adapter's starting mode, and the app switches it when it starts. If the app later still reports USB 2, use another port (section 6.2).
+
+---
+
+## 7. The Live View
+
+Start the app with the drone powered. It opens on the channel used last time (R8 the first time) and the picture appears within a few seconds.
+
+### 7.1 The Window
+
+![The live view: the status overlay at the top, the picture, and the control bar at the bottom.](assets/live-view.jpg)
+
+The **status overlay** (top left) shows how the reception is going:
+
+| Line | Meaning |
+|---|---|
+| R8 5917 MHz, chip 5910 MHz (carrier +6.78 MHz), gain 30 dB | The channel; where the adapter is tuned (just beside the channel, as the chip needs); where the drone's signal was found; the receiver's gain |
+| NTSC lock 96%, colour on, 60 fps, line age 0.2 ms | The video standard found; the share of picture lines locked (about 96% is a perfect signal); colour; pictures a second; how fresh the newest line is |
+| signal -7.4 dBFS, drops 0 (queue 0), restarts 0 | Signal strength (about -45 is nothing at all, above -40 is a usable picture); data dropped inside the app; stream restarts |
+| R record, S scan ... | The keys (section 7.3) |
+
+The **control bar** (bottom) has the Record button, the recording quality, the recording folder with its free space, Scan, Auto tune and the channel with its arrows.
+
+### 7.2 Hiding the Overlay and Full Screen
+
+![H hides the overlay and the control bar, leaving only the picture.](assets/overlay-hidden.jpg)
+
+Press **H** to hide the overlay and control bar; press it again to bring them back. Messages such as NO SIGNAL still appear when needed.
+
+![F shows the picture full screen, here with the overlay hidden.](assets/full-screen.jpg)
+
+Press **F** (or F11) for full screen, and **Esc** or F to leave it. On a TV:
+
+- Use the TV's **Game mode**: other modes can add a tenth of a second or more of delay.
+- Set the computer's display to **60 Hz**. A TV left at 30 Hz (common for 4K over HDMI) shows only half the pictures.
+
+### 7.3 Keys
+
+| Key | Action |
+|---|---|
+| R | Start or stop recording |
+| S | Scan all channels (section 9) |
+| A | Auto tune to a strong signal (section 9) |
+| F or F11 | Full screen on or off (Esc leaves it) |
+| H | Hide or show the overlay and control bar |
+| Up / Down | Next or previous channel in the band |
+| Left / Right | Previous or next band |
+| Q | Quit |
+
+### 7.4 Messages Over the Picture
+
+When the picture is not live it dims behind a large message, so a stalled picture is never mistaken for a still scene:
+
+| Message | Meaning |
+|---|---|
+| STARTING | The adapter is being set up (about 3 seconds) |
+| NO SIGNAL | Nothing on this channel: check the drone is powered and on this channel, or press S |
+| RESTARTING | The app is restarting the adapter's stream after a fault; it normally returns within a second |
+| NOT RECEIVING | The adapter could not be used: the reason is shown under it (sections 6 and 14) |
+
+---
+
+## 8. Channels
+
+Use the arrow keys or the channel arrows in the control bar. A change takes about a seventh of a second.
+
+| Band | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Raceband (R) | 5658 | 5695 | 5732 | 5769 | 5806 | 5843 | 5880 | 5917 |
+| Fatshark (F) | 5740 | 5760 | 5780 | 5800 | 5820 | 5840 | 5860 | 5880 |
+| Boscam A | 5865 | 5845 | 5825 | 5805 | 5785 | 5765 | 5745 | 5725 |
+| Boscam B | 5733 | 5752 | 5771 | 5790 | 5809 | 5828 | 5847 | 5866 |
+| Boscam E | 5705 | 5685 | 5665 | 5645 | 5885 | 5905 | 5925 | 5945 |
+| Lowband (L) | 5362 | 5399 | 5436 | 5473 | 5510 | 5547 | 5584 | 5621 |
+
+All frequencies are in MHz. The app remembers the last channel.
+
+---
+
+## 9. Scan and Auto Tune
+
+### 9.1 Scan (S)
+
+**Scan** checks all 48 channels in about a second and a half and shows them in a grid by band. Click a channel to tune to it.
+
+| Colour | Meaning |
+|---|---|
+| Green | Strong video |
+| Dull green | Weak video |
+| Amber, marked Wi-Fi? | A bursty signal, most likely a Wi-Fi network on the same frequencies |
+| Grey | Quiet |
+
+Wi-Fi networks share the 5.8 GHz band. Wi-Fi sends in short bursts while a video transmitter never stops, so the scan measures each channel many times and marks the bursty ones.
+
+### 9.2 Auto Tune (A)
+
+**Auto tune** scans and goes straight to the **strongest continuous** signal, such as a drone close to the receiver. It ignores weak signals and Wi-Fi. If nothing is strong enough it says so and stays on the current channel: bring the drone closer, or use Scan.
+
+---
+
+## 10. Recording (DVR)
+
+![Recording: REC with the time, size and quality at the top right, and the folder it records to.](assets/recording.jpg)
+
+Press **R** or click **Record** to start, and again to stop. While recording, **REC** with the time, the size so far and the quality shows at the top right.
+
+### 10.1 Where Recordings Go
+
+The **folder button** in the control bar shows the recording folder and its free space; click it to choose another, such as an external drive, a USB stick or an SD card. The default is **Movies/FPV DVR** on a Mac and **Videos\FPV DVR** on Windows.
+
+Files are named by date, time and channel, for example `FPV_2026-12-11_14-11-05_R8.mp4`.
+
+### 10.2 Quality and File Size
+
+| Quality | Bitrate | Size per hour |
+|---|---|---|
+| High | 8 Mb/s | about 3.6 GB |
+| Medium | 4 Mb/s | about 1.8 GB |
+| Low | 2 Mb/s | about 0.9 GB |
+
+Recordings are H.264 MP4 files at the drone's own picture rate (59.94 a second for NTSC), and play in QuickTime, VLC, Windows' Media Player and video editors.
+
+### 10.3 Safe Recording
+
+- Recording never slows the live picture: if the computer is ever too busy, the recording skips a picture rather than the live view.
+- The file is written so that a crash or a pulled cable loses at most about a second.
+- Files are split before 4 GB, so cards formatted FAT32 work.
+- If the disk fills up or is unplugged, recording stops cleanly and the app says why.
+- The folder and quality are remembered for next time.
+
+---
+
+## 11. When the Signal Drops
+
+- **Short USB pauses**: the computer sometimes collects the adapter's data a few milliseconds late. The app fills the gap from the previous picture and carries on, without restarting.
+- **Faults**: if the data stops making sense, the app restarts the stream (RESTARTING), normally within a second.
+- **Signal gone**: if a locked picture fades to nothing, the app retunes the adapter after 1.5 seconds, sets it up afresh after 4 seconds, then tries again every 30 seconds for a few minutes, in case the adapter's receiver is at fault.
+- If the picture still does not return, the drone has most likely stopped transmitting: check its battery and battery lead, or power it off and on.
+
+---
+
+## 12. Getting the Best Picture on Windows
+
+The adapter has under half a millisecond of buffer, so Windows must collect its data without pausing. If the picture shows small blocks or streaks, try these, best first:
+
+1. **Power mode**: Settings > System > Power > Power mode > **Best performance**. On mini PCs this stops the processor sleeping deeply between USB transfers.
+2. **The port**: plug the adapter straight into a USB 3 port on the back of the PC, not a front port, hub or extension lead (or try a powered USB 3 hub).
+3. **Display**: set the display to 60 Hz.
+4. **Other programs**: close heavy programs such as browsers playing video, games and downloads.
+
+The app is drawn with Direct3D 11 on Windows, which disturbs the USB stream least. Its window is drawn at up to 1280 x 1080 and scaled to the screen; to draw at the screen's full resolution, set the environment variable `FPV_FULLRES=1` before starting it.
+
+---
+
+## 13. Command-Line Tools
+
+The program has a few extra commands for checking and testing. Run them in Terminal (Mac, as `/Applications/FPV_Snowcatcher.app/Contents/MacOS/fpv-snowcatcher` followed by the command) or in a command prompt in the app's folder (Windows, `fpv-snowcatcher.exe` followed by the command).
+
+| Command | What it does |
+|---|---|
+| `live [CHANNEL]` | The live view (what double-clicking starts). Options: `--fullscreen`, `--gain-db N` (default 30), `--no-vsync` (lowest delay, the picture may tear) |
+| `probe` | Lists the adapters found and the USB link each is on |
+| `channels` | Lists the bands and channels |
+| `scan` | Scans the band and lists the channels with a signal, with no window |
+| `bench` | The decoder speed test (section 4.5) |
+| `tune-test FROM TO` | Times channel changes |
+| `record MHZ NAME` | Records the raw radio signal (for developers: about 160 MB a second) |
+| `engine-test`, `d3d-test` | Developer tests of the USB stream with and without drawing |
+
+The Windows folder also has double-click versions of some tests: `bench-windows.cmd`, `usb-test-windows.cmd`, `engine-test-windows.cmd` and `window-test-windows.cmd`.
+
+---
+
+## 14. Files, Settings and Troubleshooting
+
+### 14.1 Where Things Are Kept
+
+| | Mac | Windows |
+|---|---|---|
+| Settings (folder, quality, channel) | `~/Library/Application Support/FPV_Snowcatcher/settings.json` | `%APPDATA%\FPV_Snowcatcher\config\settings.json` |
+| Log file | `~/Library/Application Support/FPV_Snowcatcher/fpv-snowcatcher.log` | `fpv-snowcatcher.log` next to the exe |
+| Recordings | Movies/FPV DVR, or the folder you chose | Videos\FPV DVR, or the folder you chose |
+
+The log starts afresh each time the app runs, so copy it before starting the app again if you want to keep it. It records the USB link, the signal, every stream fault and what the app did about it.
+
+### 14.2 Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| No adapter found | Section 6.1: close other programs using it, unplug for five seconds, replug into USB 3 |
+| Adapter on USB 2 | Section 6.2: a different USB 3 port, no hub or extension lead |
+| "Windows is using its Wi-Fi driver for the adapter" | Install the WinUSB driver (section 4.2) |
+| NO SIGNAL | Check the drone is powered and on the channel shown; press S to find it |
+| Picture breaks into blocks or streaks (Windows) | Section 12 |
+| Picture stalls after a while and does not come back | The drone's transmitter has stopped (section 11): check its battery and lead |
+| The PC makes connect sounds repeatedly | Unplug the adapter: that stops it at once, no restart needed. Then try another port |
+| Auto tune finds nothing | Bring the drone closer, or use Scan (S) and click the channel |
+| The app does not open on Windows | Read the console window's message; run the speed test (section 4.5) to check the processor |
+| Recording stopped by itself | The disk filled up or was unplugged: the app says which. Choose another folder |
+
+---
+
+## 15. Open Source and Credits
+
+FPV_Snowcatcher is free software under the **GNU General Public License, version 2 only** (GPL-2.0-only). Its source code is on [GitHub](https://github.com/Astro-Pete/fpv-snowcatcher).
+
+It is a Rust port of these open-source projects, all GPL-2.0, whose authors made it possible:
+
+| Project | What FPV_Snowcatcher takes from it |
+|---|---|
+| [fpvDROID](https://github.com/Auburn/fpvDROID) | The analog video decoder, the radio logic, the channel table and the capture format. fpvDROID turns an Android phone into the same kind of receiver |
+| [kepyur](https://github.com/gilankpam/kepyur) | The project fpvDROID is built on, and the web app in section 3.1 |
+| [wifi-sdr](https://github.com/snokvist/wifi-sdr) (and [gilankpam's fork](https://github.com/gilankpam/wifi-sdr)) | The discovery that the RTL8812BU can stream raw radio samples, the small streaming program that runs on the adapter, and the receiver |
+| [devourer](https://github.com/OpenIPC/devourer) (OpenIPC) | Setting up the RTL8822B chip without a Wi-Fi driver |
+| [PlayRX](https://github.com/scerstt/PlayRX) | The desktop (Mac and Windows) receiver design: low-latency drawing and USB handling |
+
+It also uses:
+
+- The adapter's **Realtek firmware**, `rtw8822b_fw.bin`, from [linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git). It is Realtek's, under its own redistribution licence, not the GPL, so it is downloaded at build time rather than kept in the source code.
+- **OpenH264** (Cisco) for recording, [egui](https://github.com/emilk/egui) for the window and controls, [nusb](https://github.com/kevinmehall/nusb) for USB, and other Rust libraries listed in the source code.
+- [Zadig](https://zadig.akeo.ie) for installing the WinUSB driver on Windows.
+
+FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects above.
+
+---
+
+## 16. Change History
+
+### 16.1 Version 0.1
+
+- First release: live view with line-by-line display, PAL and NTSC, colour.
+- DVR recording to H.264 MP4 at three qualities, to any folder or drive.
+- Scan, Auto tune and channel changes in about a seventh of a second.
+- Mac app and Windows build (Direct3D 11 window, WinUSB reads).
+- Recovery from USB pauses, stream faults and a lost signal.

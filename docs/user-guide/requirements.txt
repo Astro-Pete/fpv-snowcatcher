@@ -1,0 +1,12 @@
+# ==================================================
+# File: requirements.txt
+# Description: PDF generation dependencies for the FPV_Snowcatcher user guide.
+# Created: 2026-12-11 15:10 (UTC)
+# Last modified: 2026-12-11 15:10 (UTC)
+#
+# Change log:
+#   2026-12-11 15:10 - Initial creation (as the ESIG guide's)
+# ==================================================
+
+reportlab==4.4.9
+Pillow>=10.4

@@ -14,3 +14,6 @@
 /dist/
 # NASM fetched by scripts/build-windows.ps1
 /tools/
+
+# your original screenshots (the guide uses cleaned copies in docs/user-guide/assets)
+assets/screenshots/

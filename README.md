@@ -1,47 +1,161 @@
-# FPV_Snowcatcher
+<p align="center">
+  <img src="assets/icon-256.png" width="160" alt="FPV_Snowcatcher icon">
+</p>
 
-Receive **analog 5.8 GHz FPV drone video** on a Mac or Windows PC with a cheap **RTL8812BU USB Wi-Fi adapter**
-used as a software-defined radio. The PAL/NTSC picture is decoded in software, shown full screen with low latency
-(on a TV or laptop) and **recorded to video files (DVR)**.
+<h1 align="center">FPV_Snowcatcher</h1>
 
-A Rust port of [fpvDROID](https://github.com/Auburn/fpvDROID), [wifi-sdr](https://github.com/snokvist/wifi-sdr) and
-[devourer](https://github.com/OpenIPC/devourer); see `NOTICE.md`. Licence: GPL-2.0-only.
+<p align="center">
+  <b>Analog 5.8 GHz FPV drone video on a Mac or Windows PC, from a cheap USB Wi-Fi adapter.</b><br>
+  Live, full screen and low latency, with a built-in DVR. No FPV receiver module needed.
+</p>
 
-> **Status: Phase 0, skeleton.** It does not receive video yet. See [PLAN.md](PLAN.md).
+![FPV_Snowcatcher showing a live analog feed from a Mobula6, with its status overlay and control bar](docs/user-guide/assets/live-view.jpg)
 
-## Hardware
+FPV_Snowcatcher turns an **RTL8812BU USB Wi-Fi adapter** into an analog FPV video receiver. A small program loaded
+onto the adapter's own processor streams the raw 5.8 GHz radio signal to the computer (about 320 MB/s over USB 3),
+and the app decodes the PAL or NTSC picture in software, shows it, and records it.
 
-- An RTL8812BU adapter: **TP-Link Archer T4U v3** (`2357:0115`), Archer T3U (`2357:012d`), Archer T3U Plus
-  (`2357:0138`, untested) or Realtek's own ID (`0bda:b812`). **RTL8812AU adapters do not work.**
-- A **USB 3** port (≈160 MB/s per adapter). Use a good USB 3 hub if you need one.
-- Windows only: replace the adapter's driver with WinUSB once, using [Zadig](https://zadig.akeo.ie/).
+Fly indoors with the picture on a TV from a mini PC or Mac, fly outside with a laptop, or let friends watch while
+you fly with goggles.
 
-## Build
+It is a Rust port of [fpvDROID](https://github.com/Auburn/fpvDROID), which does the same on an Android phone, and of
+the projects it builds on (see [Credits](#credits)).
+
+📖 **[User Guide (PDF)](docs/user-guide/FPV_Snowcatcher%20V0.1%20User%20Guide.pdf)**: installing, the
+WinUSB driver, USB 3, every feature and troubleshooting.
+
+## Features
+
+- **Live view**: colour PAL and NTSC at the drone's full 50 or 60 fields a second, drawn line by line as they
+  arrive, full screen on any display.
+- **DVR**: H.264 MP4 recording at High (8 Mb/s), Medium or Low quality, to any folder, external drive or SD card.
+  Crash-safe, split before 4 GB for FAT32 cards, and it never slows the live picture.
+- **Scan**: all 48 channels (Raceband, Fatshark, Boscam A/B/E, Lowband) in about 1.5 s, shown as a grid; Wi-Fi
+  networks on the same frequencies are recognised and marked.
+- **Auto tune**: jumps to the strongest continuous signal, such as a quad close by.
+- **Fast channel changes**: about 0.15 s to a locked picture.
+- **Recovery**: rides out USB pauses, restarts a faulty stream within a second, and retunes the adapter if the
+  signal vanishes.
+- **Mac and Windows**: a double-click Mac app, and a Windows build drawn with Direct3D 11.
+
+| Recording | Full screen |
+|---|---|
+| ![Recording with the REC indicator](docs/user-guide/assets/recording.jpg) | ![Full-screen picture only](docs/user-guide/assets/full-screen.jpg) |
+
+## What you need
+
+- **An RTL8812BU adapter**, with both aerials fitted:
+
+  | Adapter | USB ID | |
+  |---|---|---|
+  | TP-Link Archer T3U Plus | 2357:0138 | tested with this app on Mac and Windows |
+  | TP-Link Archer T4U v3 | 2357:0115 | used by the upstream projects |
+  | TP-Link Archer T3U | 2357:012d | used by the upstream projects |
+  | Other RTL8812BU adapters | 0bda:b812 | Realtek's own ID |
+
+  **RTL8812AU adapters do not work** (a different chip).
+- **A USB 3 port.** The adapter starts in USB 2 mode when plugged in; the app switches it to USB 3.
+- **A Mac** (Apple silicon tested) **or a Windows 10/11 PC** with an AVX2 processor (any Ryzen, Intel Core from 2013
+  on, Intel N100).
+- **An analog 5.8 GHz video transmitter** on the drone. Digital systems (DJI, Walksnail, HDZero) are not supported.
+
+Want to check your adapter first? The [kepyur web app](https://gilankpam.github.io/kepyur/) (Chrome or Edge) or
+[PlayRX](https://github.com/scerstt/PlayRX/releases/tag/v0.9.3.43) (Windows) show the picture with no build needed.
+
+## Install
+
+The app is built from source. The build scripts download the adapter's Realtek firmware from
+[linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) and check its
+checksum; it is Realtek's, not GPL, so it is not kept in this repository.
+
+### macOS
+
+Needs [Rust](https://rustup.rs) and the Xcode command line tools (`xcode-select --install`).
 
 ```sh
-cargo build --release
-cargo test
+git clone https://github.com/Astro-Pete/fpv-snowcatcher
+cd fpv-snowcatcher
+scripts/build-macos-app.sh --install    # builds FPV_Snowcatcher.app into /Applications
 ```
 
-## What works now
+### Windows 10 / 11
 
-```sh
-cargo run -p fpv-snowcatcher -- probe                  # find adapters and show whether each is on USB 3
-cargo run -p fpv-snowcatcher -- channels               # band/channel table
-cargo run -p sim -- tone /tmp/tone            # write a test capture (tone.cs16 + tone.json)
-cargo run -p replay -- info /tmp/tone.cs16    # inspect any .cs16 capture, including ones from upstream tools
-```
+1. Install [Rust](https://rustup.rs) and the
+   [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with
+   **Desktop development with C++**, then restart.
+2. Give the adapter the **WinUSB** driver, once. Either:
+   - use [Zadig](https://zadig.akeo.ie): Options > List All Devices, pick the adapter (2357 0138 for the T3U Plus),
+     choose WinUSB, Replace Driver; or
+   - accept the driver install when installing [PlayRX](https://github.com/scerstt/PlayRX/releases/tag/v0.9.3.43).
 
-## Layout
+   While it has WinUSB the adapter no longer works as Wi-Fi on that PC (undo it in Device Manager).
+3. Download this repository (**Code > Download ZIP**, or `git clone`), then double-click **`build-windows.cmd`**.
+4. Run `dist\FPV_Snowcatcher\fpv-snowcatcher.exe`.
+
+[README-WINDOWS.txt](README-WINDOWS.txt) has the details and the Windows test tools.
+
+### If the adapter isn't found
+
+Close anything else using it (PlayRX, a kepyur browser tab), **unplug it for five seconds and plug it into a USB 3
+port** (blue or marked SS; on a desktop, a rear port; no hub or extension lead), then start the app again.
+`fpv-snowcatcher probe` lists the adapters found and their USB link.
+
+## Using it
+
+| Key | Action |
+|---|---|
+| R | Start or stop recording |
+| S | Scan all channels |
+| A | Auto tune |
+| F / F11 | Full screen (Esc leaves it) |
+| H | Hide or show the overlay and controls |
+| ↑ ↓ | Channel |
+| ← → | Band |
+| Q | Quit |
+
+Recordings go to **Movies/FPV DVR** (Mac) or **Videos\FPV DVR** (Windows) unless you choose another folder. The
+[User Guide](docs/user-guide/FPV_Snowcatcher%20V0.1%20User%20Guide.pdf) covers everything else.
+
+> Fly safely: follow your local rules for flying by video. In the UK, FPV flying generally needs a competent
+> observer next to you.
+
+## How it works
 
 | Path | What |
 |---|---|
-| `crates/rtl8822b` | Chip bring-up (port of devourer, 8822B subset) |
-| `crates/wsdr` | The adapter as an SDR (port of wifi-sdr) |
-| `crates/fpv-dsp` | Analog video decoder (port of fpvDROID `native/dsp`) |
-| `crates/fpv-radio` | Threads, scan, gain, fallback (port of fpvDROID `native/radio`) |
-| `crates/fpv-dvr` | Recording: IQ captures now, video in Phase 4 |
+| `crates/rtl8822b` | Sets up the RTL8822B chip from user space (port of devourer's 8822B code) |
+| `crates/wsdr` | Runs the adapter as a radio receiver: the on-chip streamer and the sample stream (port of wifi-sdr) |
+| `crates/fpv-dsp` | The analog video decoder: FM demodulation, sync, PAL/NTSC colour (port of fpvDROID `native/dsp`) |
+| `crates/fpv-radio` | The live engine: threads, scan, recovery (port of fpvDROID `native/radio`) |
+| `crates/fpv-dvr` | Recording: H.264 MP4 video and raw radio captures |
+| `crates/fpv-d3d` | The Windows window, drawn with Direct3D 11 |
 | `apps/fpv-snowcatcher` | The desktop app |
-| `tools/replay`, `tools/sim` | Offline decode and test-signal tools |
-| `firmware/` | On-chip programs (Phase 2) |
-| `upstream/` | Reference clones of the C++ projects (git-ignored) |
+| `tools/replay`, `tools/sim` | Offline decoding of radio captures, and test signals |
+| `firmware/` | The on-chip streamer (GPL source and prebuilt binary) |
+
+The decoder was ported against the original C++ on the same radio recordings: its pictures match to within one
+brightness level. [PLAN.md](PLAN.md) is the development plan and record.
+
+Developers: `cargo build --release`, `cargo test`, and `cargo run --release -p fpv-snowcatcher -- --help` for the
+command-line tools.
+
+## Credits
+
+FPV_Snowcatcher exists because of these open-source projects, all GPL-2.0:
+
+| Project | What came from it |
+|---|---|
+| [fpvDROID](https://github.com/Auburn/fpvDROID) | The analog video decoder, radio logic, channel table and capture format |
+| [kepyur](https://github.com/gilankpam/kepyur) | The base fpvDROID is built on, and the web app |
+| [wifi-sdr](https://github.com/snokvist/wifi-sdr) ([gilankpam's fork](https://github.com/gilankpam/wifi-sdr)) | Raw radio capture from the RTL8812BU and the on-chip streamer |
+| [devourer](https://github.com/OpenIPC/devourer) (OpenIPC) | RTL8822B set-up without a Wi-Fi driver |
+| [PlayRX](https://github.com/scerstt/PlayRX) | The desktop receiver design: low-latency drawing and USB handling |
+
+Also [OpenH264](https://github.com/cisco/openh264), [egui](https://github.com/emilk/egui),
+[nusb](https://github.com/kevinmehall/nusb) and the other Rust libraries in `Cargo.toml`. Exact upstream commits
+are in [NOTICE.md](NOTICE.md).
+
+## Licence
+
+GPL-2.0-only; see [LICENSE](LICENSE). The Realtek firmware is Realtek's, under its own licence, and is downloaded at
+build time. Not affiliated with Realtek, TP-Link or any of the projects above.
