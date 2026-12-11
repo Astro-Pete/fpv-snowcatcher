@@ -130,7 +130,8 @@ mod tests {
     fn still_weaves_and_moving_interpolates() {
         let w = 16;
         let mut sw = Weave::new();
-        let edge = |at: usize| -> Vec<u8> { (0..w).map(|x| if x < at { 20 } else { 230 }).collect() };
+        let edge =
+            |at: usize| -> Vec<u8> { (0..w).map(|x| if x < at { 20 } else { 230 }).collect() };
         sw.rows(0, &rgba(&edge(8)), w, 1);
         sw.field_end(0, 0);
         // a frame later the edge is one pixel over: still
@@ -148,7 +149,12 @@ mod tests {
         let mut dst = rgba(&[100; 16]);
         let m1 = sw.mot[0].clone();
         let zero = vec![0u8; w];
-        let wr = WeaveRow { g: &g, m1: &m1, m2: &m1, m3: &zero };
+        let wr = WeaveRow {
+            g: &g,
+            m1: &m1,
+            m2: &m1,
+            m3: &zero,
+        };
         wr.apply(&mut dst, &mut Vec::new());
         assert_eq!(dst[0], 200, "still part not woven");
         assert_eq!(dst[15 * 4], 100, "moving part woven");
