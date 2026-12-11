@@ -223,7 +223,7 @@ recording causes no measurable increase in live latency.
   measured over 24 slices of 0.2 ms; Wi-Fi is told apart by its bursts (level moves 4-45 dB vs ~1 dB for a video
   transmitter). Scan panel (S): every channel by band, coloured strong video / weak video / bursty Wi-Fi / quiet,
   click to tune. Auto tune (A): only a strong (>= 15 dB) continuous signal, like a quad near the receiver.
-  `fpv-snowcatcher scan` from the command line. Still to do: a spectrum/waterfall view.
+  `fpv-snowcatcher scan` from the command line. Spectrum view (G) done in 0.2.0; a waterfall is still to do.
 - Two adapters at once (more diversity or two pilots), following PlayRX.
 - HDZero digital decoding (upstream has it; would need its own port).
 
@@ -255,9 +255,23 @@ rules. A laptop screen is a single point of failure, so test the app's fault beh
 
 ---
 
-## 5. Next actions
+## 5. Status and to-do list
 
-1. **Adapter day (Phase 0):** WebUSB test → PlayRX on the Mac → build the C++ tools → record captures.
-2. ~~Create the Cargo workspace skeleton, licence files and `.gitignore`.~~ Done.
-3. Start Phase 1 (DSP) using the captures. Phase 1 needs no adapter after the captures exist, so it can go on while
-   the driver work (Phase 2) is being explored.
+Released: v0.1.0, v0.1.1 and v0.2.0 (2026-12-11), with ready-made Windows and macOS downloads built by GitHub
+Actions from a `v*` tag. Tested on an M-series Mac, a Ryzen 7 mini PC (Windows 11) and an older Intel i7 with a
+GTX 1060 (Windows 10).
+
+To do in a later update (none are needed now):
+
+- **Keep the previous session's log.** Each start replaces `fpv-snowcatcher.log`, so opening the app again loses
+  the log of a test session. Rename the old one to `fpv-snowcatcher.previous.log` at start-up.
+- **Still weave on slower PCs.** It pushed the i7's decoding to 101% of real time and froze the picture now and then,
+  so it is off by default. Could switch itself off when the decoding falls behind.
+- **Build for CPUs without AVX2**, only if someone needs it (older Celeron, Pentium, Atom).
+- **Watch:** the picture once dropped about 1.5 s after a whole-band scan and came back by itself after 5 s; and
+  the Mac once lost ~750 data blocks a minute into a run with the quad off. Neither seen again so far.
+- Waterfall view under the spectrum.
+- Measure glass-to-glass delay (LED and a 240 fps camera).
+- Hardware video encoding for the DVR (VideoToolbox, Media Foundation) to save CPU on small PCs.
+- Signed and notarised Mac app, if an Apple developer account is ever used.
+- Two adapters at once; HDZero digital decoding (both from upstream, both large).
