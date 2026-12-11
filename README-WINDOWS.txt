@@ -61,6 +61,12 @@ window-test-*.log next to the app: send all three.
 Graphics: on Windows the app's window is drawn with Direct3D 11, which disturbs the USB stream least. To use the
 older wgpu window instead (for a comparison, or if a PC shows a problem with Direct3D 11), set FPV_RENDERER=wgpu
 before starting it (FPV_RENDERER=glow: OpenGL).
+The window is drawn at up to 1280 x 1080 pixels and scaled up to the screen (drawing a 4K window in full cost
+the USB stream data on the test PC); FPV_FULLRES=1 draws it at the screen's full resolution.
+
+Signal recovery: if the picture vanishes (the adapter's receiver can go deaf after a minute or so of streaming),
+the app retunes the adapter after 1.5 s, then brings it up again after 4 s, then every 30 s for a few minutes.
+The log says each step and the chip's thermal meter ("chip thermal", higher is hotter).
 
 Engine test: double-click engine-test-windows.cmd (quad on R8, FPV_Snowcatcher closed). It runs the live
 engine with no window for 20 s, then the USB link alone for 20 s, and saves engine-test.log and

@@ -15,7 +15,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId};
 
-use crate::painter::Painter;
+use crate::painter::{Painter, buffer_for};
 
 /// What the window runs each frame: the app's logic, then its UI over the whole window.
 pub trait FrameApp {
@@ -96,7 +96,8 @@ impl Host {
             _ => anyhow::bail!("not a Win32 window"),
         };
         let size = window.inner_size();
-        let painter = Painter::new(hwnd, size.width, size.height)?;
+        let [bw, bh] = buffer_for(size.width, size.height);
+        let painter = Painter::new(hwnd, bw, bh)?;
         if let Some(m) = window.current_monitor()
             && let Some(mhz) = m.refresh_rate_millihertz()
             && mhz >= 20_000
@@ -104,7 +105,7 @@ impl Host {
             self.period = Duration::from_nanos(1_000_000_000_000 / u64::from(mhz));
         }
         log::info!(
-            "window: {} x {} px, display {:.1} Hz, {}",
+            "window: {} x {} px (drawn at {bw} x {bh}), display {:.1} Hz, {}",
             size.width,
             size.height,
             1.0 / self.period.as_secs_f64(),
@@ -159,7 +160,9 @@ impl Host {
             }
         }
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
-        r.painter.paint(&prims, out.pixels_per_point)?;
+        let ws = r.window.inner_size();
+        r.painter
+            .paint(&prims, out.pixels_per_point, [ws.width, ws.height])?;
         for id in &out.textures_delta.free {
             r.painter.free_texture(*id);
         }
@@ -220,8 +223,17 @@ impl ApplicationHandler for Host {
                 }
                 return;
             }
+            WindowEvent::Resized(s) if s.width == 0 || s.height == 0 => {} // minimised
             WindowEvent::Resized(s) => {
-                if let Err(e) = r.painter.resize(s.width, s.height) {
+                let [bw, bh] = buffer_for(s.width, s.height);
+                if bw != r.painter.buffer_size()[0] || bh != r.painter.buffer_size()[1] {
+                    log::info!(
+                        "window: {} x {} px (drawn at {bw} x {bh})",
+                        s.width,
+                        s.height
+                    );
+                }
+                if let Err(e) = r.painter.resize(bw, bh) {
                     self.fail(el, e);
                     return;
                 }

@@ -34,6 +34,10 @@ const MAX_DROP_BURST: u32 = if cfg!(windows) { 56 } else { 4 };
 const TRANSFER_DEPTH: usize = if cfg!(windows) { 1024 } else { 256 };
 /// Stream failures allowed within FAIL_WINDOW before streaming stops and waits for the user.
 const FAIL_LIMIT: usize = 8;
+/// The signal watchdog looks this often (in banks, ~0.4 s).
+const WATCH_BANKS: u64 = 2048;
+/// The chip's thermal meter is read this often while streaming.
+const THERMAL_EVERY: Duration = Duration::from_secs(15);
 const FAIL_WINDOW: Duration = Duration::from_secs(30);
 /// The chip is tuned this far below the transmitter: its DC filter eats FM video near its centre.
 const OFFSET_BELOW_MHZ: i32 = 6;
@@ -98,6 +102,10 @@ pub struct LiveStatus {
     pub decode_load: f32,
     /// Mean power of the last second, dBFS.
     pub power_dbfs: f32,
+    /// The chip's thermal meter (raw 0..63, higher is hotter), now and at bring-up.
+    pub thermal: Option<(u8, u8)>,
+    /// Times the signal vanished and the adapter was retuned or brought up again to get it back.
+    pub recoveries: u32,
     pub decoder: DecoderStats,
     pub std_name: &'static str,
     /// The last band scan.
@@ -121,6 +129,8 @@ impl LiveStatus {
             stream_drops: 0,
             restarts: 0,
             power_dbfs: f32::NEG_INFINITY,
+            thermal: None,
+            recoveries: 0,
             decoder: DecoderStats::default(),
             std_name: "",
             scan: None,
@@ -307,6 +317,106 @@ fn pause(shared: &Shared, d: Duration) {
     }
 }
 
+/// What to do when a picture that was there vanishes: the adapter's receiver can go deaf after a minute or so of
+/// streaming (on the Windows mini PC, in PlayRX too) while its data keeps coming, and a fresh bring-up has brought
+/// the picture straight back. So: a quick retune first, then a full bring-up, then a bring-up now and then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Recover {
+    Retune,
+    BringUp,
+}
+
+/// The signal watchdog's state (it lives across retunes and bring-ups on one channel).
+struct Watch {
+    /// A locked picture was seen on this channel; its best power.
+    seen: bool,
+    best_dbfs: f32,
+    /// When the picture went.
+    lost_at: Option<Instant>,
+    /// Recovery steps taken in this loss.
+    step: u32,
+    /// No judging until then (just after a step, the DSP starts over).
+    hold_until: Instant,
+    /// The chip's thermal meter at bring-up.
+    thermal0: Option<u8>,
+    thermal_t: Instant,
+}
+
+impl Watch {
+    fn new() -> Self {
+        Watch {
+            seen: false,
+            best_dbfs: f32::NEG_INFINITY,
+            lost_at: None,
+            step: 0,
+            hold_until: Instant::now(),
+            thermal0: None,
+            thermal_t: Instant::now(),
+        }
+    }
+
+    /// Looked at every `WATCH_BANKS` while streaming: the step to take now, if any.
+    fn check(&mut self, s: &LiveStatus) -> Option<Recover> {
+        let now = Instant::now();
+        if now < self.hold_until || !s.power_dbfs.is_finite() {
+            return None;
+        }
+        let lock = s.decoder.lock_recent;
+        if lock > 0.5 {
+            if let Some(t) = self.lost_at.take() {
+                log::info!(
+                    "signal back after {:.1} s ({} recovery step{})",
+                    t.elapsed().as_secs_f64(),
+                    self.step,
+                    if self.step == 1 { "" } else { "s" }
+                );
+            }
+            self.step = 0;
+            self.seen = true;
+            self.best_dbfs = self.best_dbfs.max(s.power_dbfs);
+            return None;
+        }
+        // gone, not just weak: no lock and the power ~at the noise floor (a picture is 20-30 dB above it)
+        if !self.seen || lock > 0.2 || s.power_dbfs > self.best_dbfs - 12.0 {
+            return None;
+        }
+        let since = *self.lost_at.get_or_insert(now);
+        let due = match self.step {
+            0 => Duration::from_millis(1500),
+            1 => Duration::from_secs(4),
+            n if n <= 6 => Duration::from_secs(4 + 30 * u64::from(n - 1)),
+            _ => return None,
+        };
+        if now - since < due {
+            return None;
+        }
+        self.step += 1;
+        self.hold_until = now + Duration::from_secs(3);
+        let what = if self.step == 1 {
+            Recover::Retune
+        } else {
+            Recover::BringUp
+        };
+        log::warn!(
+            "signal lost for {:.1} s ({:.1} dBFS, was {:.1}; chip thermal {} at start {}): {}",
+            (now - since).as_secs_f64(),
+            s.power_dbfs,
+            self.best_dbfs,
+            s.thermal.map_or("?".into(), |t| t.0.to_string()),
+            self.thermal0.map_or("?".into(), |t| t.to_string()),
+            if what == Recover::Retune {
+                "retuning the adapter"
+            } else {
+                "bringing the adapter up again"
+            }
+        );
+        if self.step == 7 {
+            log::warn!("no signal after 6 tries: the transmitter seems to be off; waiting for it");
+        }
+        Some(what)
+    }
+}
+
 fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Receiver<Box<[u8]>>) {
     let mut tx_mhz = cfg.tx_mhz;
     let prologue = match rtl8822b::fw::find_firmware()
@@ -338,10 +448,12 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
     // cable, controller); restarting over and over then only churns the USB stack, which on Windows can make
     // the whole PC unresponsive. So stop and wait for the user instead.
     let mut fails: std::collections::VecDeque<Instant> = std::collections::VecDeque::new();
+    let mut watch = Watch::new();
     while !shared.stop.load(Ordering::Relaxed) {
         let r = shared.retune.swap(0, Ordering::Relaxed);
         if r != 0 {
             tx_mhz = r;
+            watch = Watch::new();
         }
         let mut centre = centre_for(tx_mhz);
         {
@@ -378,6 +490,15 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
             pause(shared, Duration::from_secs(1));
             continue;
         }
+        match dev.thermal() {
+            Ok(t) => {
+                log::info!("chip thermal meter at bring-up: {t}");
+                watch.thermal0.get_or_insert(t);
+                shared.status.lock().unwrap().thermal = Some((t, watch.thermal0.unwrap_or(t)));
+            }
+            Err(e) => log::warn!("chip thermal meter: {e}"),
+        }
+        watch.thermal_t = Instant::now();
         // stream runs on this device until a stop, a retune, or repeated faults (then the adapter is opened again)
         let mut quick_fails = 0;
         loop {
@@ -393,6 +514,8 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
             }
             let t_run = Instant::now();
             let mut first = true;
+            let mut recover: Option<Recover> = None;
+            let mut n_cb = 0u64;
             let st = wsdr::stream::run(
                 &dev.chip.usb,
                 &scfg,
@@ -407,6 +530,21 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
                     if first {
                         first = false;
                         set_state(shared, RadioState::Streaming);
+                    }
+                    n_cb += 1;
+                    if n_cb.is_multiple_of(WATCH_BANKS) {
+                        if watch.thermal_t.elapsed() >= THERMAL_EVERY {
+                            watch.thermal_t = Instant::now();
+                            if let Ok(t) = dev.thermal() {
+                                let t0 = *watch.thermal0.get_or_insert(t);
+                                shared.status.lock().unwrap().thermal = Some((t, t0));
+                            }
+                        }
+                        let r = watch.check(&shared.status.lock().unwrap());
+                        if r.is_some() {
+                            recover = r;
+                            return false;
+                        }
                     }
                     let mut b = pool
                         .try_recv()
@@ -428,6 +566,28 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
                 s.stream_drops = u64::from(st.mid_drops + st.start_late_skips);
             }
             if shared.stop.load(Ordering::Relaxed) {
+                break;
+            }
+            if let Some(r) = recover {
+                shared.status.lock().unwrap().recoveries += 1;
+                if r == Recover::Retune {
+                    let t = Instant::now();
+                    match dev.retune(((centre - 5000) / 5 - 2) as u8, 40) {
+                        Ok(()) => {
+                            log::info!(
+                                "recovery retune took {:.0} ms",
+                                t.elapsed().as_secs_f64() * 1e3
+                            );
+                            continue;
+                        }
+                        Err(e) => log::warn!("recovery retune failed ({e})"),
+                    }
+                }
+                // a full bring-up on the same channel: the adapter is opened again from scratch
+                set_state(
+                    shared,
+                    RadioState::Restarting("no signal: bringing the adapter up again".into()),
+                );
                 break;
             }
             let mode = shared.scan.swap(0, Ordering::Relaxed);
@@ -464,6 +624,7 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
                     s.centre_mhz = centre;
                     s.state = RadioState::Starting(format!("tuning to {tx_mhz} MHz"));
                 }
+                watch = Watch::new();
                 match dev.retune(primary, 40) {
                     Ok(()) => {
                         log::info!(

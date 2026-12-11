@@ -27,6 +27,26 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::core::{BOOL, Interface, PCSTR, s};
 
+/// The back buffer is at most this size, and DXGI stretches it to the window: on the mini PC with its screen at
+/// 200% the app's window was 2048 x 1536 pixels and lost three times the data of the 720 x 480 picture-only test
+/// window (graphics memory traffic on a chip that shares the PC's memory with the USB controller).
+/// FPV_FULLRES=1 draws at the window's full size.
+const MAX_BUFFER: [f32; 2] = [1280.0, 1080.0];
+
+/// The back buffer for a window of `w` x `h` pixels.
+pub fn buffer_for(w: u32, h: u32) -> [u32; 2] {
+    if std::env::var_os("FPV_FULLRES").is_some() {
+        return [w.max(1), h.max(1)];
+    }
+    let k = (MAX_BUFFER[0] / w.max(1) as f32)
+        .min(MAX_BUFFER[1] / h.max(1) as f32)
+        .min(1.0);
+    [
+        ((w as f32 * k).round() as u32).max(1),
+        ((h as f32 * k).round() as u32).max(1),
+    ]
+}
+
 const SHADER: &str = r"
 cbuffer C : register(b0) { float2 screen; float2 pad; };
 struct VI { float2 pos : POSITION; float2 uv : TEXCOORD; float4 col : COLOR; };
@@ -422,14 +442,21 @@ impl Painter {
         Ok(())
     }
 
-    /// Draw `prims` over a black back buffer and present: at once (tearing allowed where the system has it), with
-    /// at most one frame queued at the display.
-    pub fn paint(&mut self, prims: &[ClippedPrimitive], ppp: f32) -> Result<()> {
+    pub fn buffer_size(&self) -> [u32; 2] {
+        self.size
+    }
+
+    /// Draw `prims` (laid out for a window of `win` pixels at `ppp` pixels a point) over a black back buffer and
+    /// present: at once (tearing allowed where the system has it), with at most one frame queued at the display.
+    pub fn paint(&mut self, prims: &[ClippedPrimitive], ppp: f32, win: [u32; 2]) -> Result<()> {
         self.verts.clear();
         self.idx.clear();
         // (first index, index count, base vertex, scissor, texture)
         let mut draws: Vec<(u32, u32, i32, RECT, TextureId)> = Vec::new();
         let [sw, sh] = self.size;
+        // the window in points, and the back buffer's pixels a point (below `ppp` when it is drawn smaller)
+        let pts = [win[0].max(1) as f32 / ppp, win[1].max(1) as f32 / ppp];
+        let (kx, ky) = (sw as f32 / pts[0], sh as f32 / pts[1]);
         for p in prims {
             let Primitive::Mesh(m) = &p.primitive else {
                 continue;
@@ -439,10 +466,10 @@ impl Painter {
             }
             let c = p.clip_rect;
             let r = RECT {
-                left: ((c.min.x * ppp).round().max(0.0) as i32).min(sw as i32),
-                top: ((c.min.y * ppp).round().max(0.0) as i32).min(sh as i32),
-                right: ((c.max.x * ppp).round().max(0.0) as i32).min(sw as i32),
-                bottom: ((c.max.y * ppp).round().max(0.0) as i32).min(sh as i32),
+                left: ((c.min.x * kx).round().max(0.0) as i32).min(sw as i32),
+                top: ((c.min.y * ky).round().max(0.0) as i32).min(sh as i32),
+                right: ((c.max.x * kx).round().max(0.0) as i32).min(sw as i32),
+                bottom: ((c.max.y * ky).round().max(0.0) as i32).min(sh as i32),
             };
             if r.right <= r.left || r.bottom <= r.top {
                 continue;
@@ -489,7 +516,7 @@ impl Painter {
                     D3D11_BIND_INDEX_BUFFER,
                     ibytes,
                 )?;
-                let screen = [sw as f32 / ppp, sh as f32 / ppp, 0.0, 0.0];
+                let screen = [pts[0], pts[1], 0.0, 0.0];
                 ctx.UpdateSubresource(&self.cb, 0, None, screen.as_ptr().cast(), 0, 0);
                 ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
                 ctx.OMSetBlendState(&self.blend, Some(&[0.0; 4]), 0xffff_ffff);

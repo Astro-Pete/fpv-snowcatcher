@@ -146,6 +146,12 @@ impl Device {
     /// channel and bandwidth registers only, no LCK / IQK (the bring-up's calibration is kept; RX is barely
     /// affected). Then, on both paths, RF18 is written with a different channel byte and back again: the 8822B's
     /// synthesizer only re-latches on a change of that byte. Call it while the adapter is not streaming.
+    /// The chip's thermal meter, raw (RF path A 0x42 bits 15:10, 0..63, higher is hotter): a plain read of the
+    /// direct window, no trigger (devourer HalJaguar2 GetThermalStatus).
+    pub fn thermal(&self) -> Result<u8> {
+        Ok(((crate::hal::rf_read(&self.chip, 0, 0x42)? >> 10) & 0x3f) as u8)
+    }
+
     pub fn retune(&mut self, channel: u8, bw_mhz: u32) -> Result<()> {
         let bw = match bw_mhz {
             20 => 0,

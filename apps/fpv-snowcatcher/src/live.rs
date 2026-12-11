@@ -47,6 +47,9 @@ struct Latest {
     at: Option<Instant>,
     /// Whole pictures finished (for the fps readout).
     fields: u64,
+    /// A repaint was asked for since the window last took rows (so the decoder asks once a frame, not for every
+    /// batch of rows: thousands a second, each taking egui's lock).
+    asked: bool,
 }
 
 pub struct Options {
@@ -231,7 +234,7 @@ fn make_app(ctx: egui::Context, i: Init) -> App {
     // each finished row goes straight into the shared picture; the next repaint uploads the new rows
     let lines_latest = latest.clone();
     let on_lines = Arc::new(move |li: &Lines| {
-        {
+        let ask = {
             let mut l = lines_latest.lock().unwrap();
             let rowb = li.width * 4;
             if l.rgba.len() != li.data.len() || l.width != li.width {
@@ -248,8 +251,11 @@ fn make_app(ctx: egui::Context, i: Init) -> App {
                 };
             }
             l.at = Some(Instant::now());
+            !std::mem::replace(&mut l.asked, true)
+        };
+        if ask {
+            ctx.request_repaint();
         }
-        ctx.request_repaint();
     });
     let live = Live::start(
         LiveConfig {
@@ -436,6 +442,7 @@ impl App {
 
     fn upload(&mut self, ctx: &egui::Context) {
         let mut l = self.latest.lock().unwrap();
+        l.asked = false;
         let fields = l.fields;
         let (y0, y1) = l.dirty;
         if y0 >= y1 || l.width == 0 {
@@ -807,7 +814,7 @@ impl App {
             self.log_t = Instant::now();
             let st = self.live.status();
             log::info!(
-                "live: {:?} {} lock {:.2} colour {} | {:.0} fps, line age {:.2} ms, {:.0} rows/repaint | {:.1} dBFS, carrier {:+.2} MHz | banks {} drops {} queue {} filled {} restarts {} | DSP load {:.0}%",
+                "live: {:?} {} lock {:.2} colour {} | {:.0} fps, line age {:.2} ms, {:.0} rows/repaint | {:.1} dBFS, carrier {:+.2} MHz | banks {} drops {} queue {} filled {} restarts {} | DSP load {:.0}% | chip thermal {} (start {}), signal recoveries {}",
                 st.state,
                 st.std_name,
                 st.decoder.lock_recent,
@@ -822,7 +829,10 @@ impl App {
                 st.queue_drops,
                 st.filled,
                 st.restarts,
-                st.dsp_load * 100.0
+                st.dsp_load * 100.0,
+                st.thermal.map_or("?".into(), |t| t.0.to_string()),
+                st.thermal.map_or("?".into(), |t| t.1.to_string()),
+                st.recoveries
             );
         }
         // status text and the stale check need a repaint now and then even with no pictures
