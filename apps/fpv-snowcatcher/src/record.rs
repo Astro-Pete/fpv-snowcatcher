@@ -17,6 +17,7 @@ pub fn run(
     gain_db: u32,
     centre: bool,
     discard: bool,
+    path_b: bool,
 ) -> Result<()> {
     if !(seconds > 0.0 && seconds < 3600.0) {
         bail!("--seconds must be between 0 and 3600");
@@ -76,11 +77,25 @@ pub fn run(
     } else {
         Some(File::create(&cs16).with_context(|| format!("creating {}", cs16.display()))?)
     };
+    // the second antenna (path B, the same 24 bits up in each word) to `<out>-b.cs16`, written alongside
+    let cs16_b = path_b.then(|| {
+        let mut p = out.as_os_str().to_owned();
+        p.push("-b.cs16");
+        std::path::PathBuf::from(p)
+    });
+    let file_b = match (&cs16_b, discard) {
+        (Some(p), false) => {
+            Some(File::create(p).with_context(|| format!("creating {}", p.display()))?)
+        }
+        _ => None,
+    };
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(2048);
-    let writer = std::thread::spawn(move || -> std::io::Result<(u64, f64)> {
+    let writer = std::thread::spawn(move || -> std::io::Result<(u64, f64, f64)> {
         let mut w = file.map(|f| BufWriter::with_capacity(1 << 22, f));
+        let mut wb = file_b.map(|f| BufWriter::with_capacity(1 << 22, f));
         let mut iq = vec![0u8; BANK_SAMPLES * 4];
-        let (mut n, mut e2) = (0u64, 0f64);
+        let mut iqb = vec![0u8; BANK_SAMPLES * 4];
+        let (mut n, mut e2, mut e2b) = (0u64, 0f64, 0f64);
         for bank in rx {
             for (i, word) in bank.as_chunks::<8>().0.iter().enumerate() {
                 let w64 = u64::from_le_bytes(*word);
@@ -88,16 +103,26 @@ pub fn run(
                 e2 += f64::from(si * si + sq * sq);
                 iq[4 * i..4 * i + 2].copy_from_slice(&(si as i16).to_le_bytes());
                 iq[4 * i + 2..4 * i + 4].copy_from_slice(&(sq as i16).to_le_bytes());
+                let (bi, bq) = (la_i(w64 >> 24) * 16, la_q(w64 >> 24) * 16);
+                e2b += f64::from(bi * bi + bq * bq);
+                iqb[4 * i..4 * i + 2].copy_from_slice(&(bi as i16).to_le_bytes());
+                iqb[4 * i + 2..4 * i + 4].copy_from_slice(&(bq as i16).to_le_bytes());
             }
             if let Some(w) = w.as_mut() {
                 w.write_all(&iq)?;
+            }
+            if let Some(w) = wb.as_mut() {
+                w.write_all(&iqb)?;
             }
             n += BANK_SAMPLES as u64;
         }
         if let Some(w) = w.as_mut() {
             w.flush()?;
         }
-        Ok((n, e2))
+        if let Some(w) = wb.as_mut() {
+            w.flush()?;
+        }
+        Ok((n, e2, e2b))
     });
 
     fpv_radio::live::radio_thread_priority();
@@ -118,12 +143,22 @@ pub fn run(
         None,
     );
     drop(tx);
-    let (samples, e2) = writer.join().expect("writer thread")?;
-    let rms = if samples > 0 {
-        (e2 / (2.0 * samples as f64)).sqrt()
-    } else {
-        0.0
+    let (samples, e2, e2b) = writer.join().expect("writer thread")?;
+    let rms_of = |e: f64| {
+        if samples > 0 {
+            (e / (2.0 * samples as f64)).sqrt()
+        } else {
+            0.0
+        }
     };
+    let (rms, rms_b) = (rms_of(e2), rms_of(e2b));
+    if let Some(p) = &cs16_b {
+        log::info!(
+            "antenna B -> {}: rms {rms_b:.1} (antenna A {rms:.1}, B is {:+.1} dB against A)",
+            p.display(),
+            20.0 * (rms_b / rms.max(1e-9)).log10()
+        );
+    }
 
     log::info!(
         "stream: {} banks ({} samples, {:.3} s) in {:.3} s wall; strays {} stale {} (windows mended {}) held samples {} unwritten {} dropped {} skipped {} mended {} retries {}; late max {:.1} us, ship max {:.1} us, end max {:.1} us; rms {rms:.1}",
@@ -156,7 +191,7 @@ pub fn run(
         "sample_rate": fs,
         "chip": "RTL8822B",
         "path": "A",
-        "dma": 0,
+        "dma": wsdr::la::DMA_BOTH_PATHS,
         "channel": primary,
         "centre_hz": f64::from(centre_mhz) * 1e6,
         "igi": igi,

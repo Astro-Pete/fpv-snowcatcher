@@ -14,6 +14,7 @@ pub mod decoder;
 pub mod frontend;
 pub mod spectrum;
 pub mod standard;
+pub mod two_core;
 
 pub use decoder::{
     Decoder, DecoderOpts, DecoderStats, Frame, FrameSink, LineSink, Lines, MARK_LOST, NTSC, PAL,

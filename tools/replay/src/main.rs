@@ -64,6 +64,9 @@ enum Command {
         /// Also take the picture row by row (as the live view does) and check it adds up to each finished picture.
         #[arg(long)]
         check_lines: bool,
+        /// Two-core decoding: the decoder's filter half and track half on two threads (as the live app does).
+        #[arg(long)]
+        two_core: bool,
         /// Lose this many 8192-sample banks a second (at random), stood in for as the live engine does: a test of
         /// how lost data looks.
         #[arg(long, default_value_t = 0.0)]
@@ -123,6 +126,7 @@ fn main() -> Result<()> {
             smooth,
             channel_filter,
             check_lines,
+            two_core,
             lose,
             lose_unmarked,
             record,
@@ -144,7 +148,7 @@ fn main() -> Result<()> {
                 frames.as_deref(),
                 o,
                 FrontEndOpts { channel_filter },
-                check_lines,
+                (check_lines, two_core),
                 (lose, lose_unmarked),
                 record.as_deref().map(|d| (d, quality.as_str())),
             )
@@ -215,7 +219,7 @@ fn decode(
     frames_out: Option<&Path>,
     o: DecoderOpts,
     fo: FrontEndOpts,
-    check_lines: bool,
+    (check_lines, two_core): (bool, bool),
     (lose, lose_unmarked): (f64, bool),
     record: Option<(&Path, &str)>,
 ) -> Result<()> {
@@ -327,10 +331,18 @@ fn decode(
             }
         })
     };
-    let mut fe = FrontEnd::new(fs, offset, Some(sink), o, fo);
+    // two-core: the front end only demodulates; a decoder of its own runs on two threads
+    let (mut fe, mut dec2) = if two_core {
+        let fe = FrontEnd::new(fs, offset, None, o, fo);
+        let d = fpv_dsp::Decoder::new(fe.fs_demod(), Some(sink), o);
+        (fe, Some(d))
+    } else {
+        (FrontEnd::new(fs, offset, Some(sink), o, fo), None)
+    };
     if check_lines {
         let rows = rows.clone();
-        fe.decoder_mut()
+        dec2.as_mut()
+            .unwrap_or_else(|| fe.decoder_mut())
             .set_line_sink(Some(Box::new(move |l: &fpv_dsp::Lines| {
                 let mut r = rows.lock().unwrap();
                 if r.0.len() != l.data.len() {
@@ -341,6 +353,7 @@ fn decode(
                 r.3 += (l.y1 - l.y0) as u64;
             })));
     }
+    let mut two = dec2.map(fpv_dsp::Decoder::two_core);
     let total = if seconds > 0.0 {
         (seconds * fs) as u64
     } else {
@@ -381,16 +394,17 @@ fn decode(
             }
         }
         let tb = Instant::now();
-        fe.decode(
-            &dbuf,
-            o.repair.then_some(bad.as_slice()).filter(|b| !b.is_empty()),
-        );
+        let marks = o.repair.then_some(bad.as_slice()).filter(|b| !b.is_empty());
+        match &mut two {
+            Some(t) => t.decode(&dbuf, marks),
+            None => fe.decode(&dbuf, marks),
+        }
         t_demod += (tb - ta).as_secs_f64();
         t_decode += tb.elapsed().as_secs_f64();
         done += n as u64;
         if done >= next_report {
             next_report += fs as u64;
-            let s = fe.stats();
+            let s = two.as_ref().map_or_else(|| fe.stats(), |t| t.stats());
             eprintln!(
                 "t={:5.1}s {} {} lock(recent) {:.2} lines {}/{} fields {} frames +{} acq {} lost {} tip {:.2} blank {:.2} colour {} (burst err {:.2})",
                 done as f64 / fs,
@@ -411,11 +425,14 @@ fn decode(
             last_frames = s.frames;
         }
     }
+    let s = match two.take() {
+        Some(mut t) => t.finish(), // (every picture delivered)
+        None => fe.stats(),
+    };
     if let Some(w) = &writer {
         w.lock().unwrap().flush()?;
     }
     let dt = t0.elapsed().as_secs_f64();
-    let s = fe.stats();
     if lose > 0.0 {
         eprintln!(
             "lost {n_lost} banks ({:.1} a second), {} lines kept from the previous picture",

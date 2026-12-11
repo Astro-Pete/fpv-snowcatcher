@@ -14,6 +14,10 @@ FPV_Snowcatcher on Windows 10 / 11
    - Run Zadig: https://zadig.akeo.ie
    - Options > List All Devices, pick the 802.11ac adapter (USB ID 2357 0138),
      choose WinUSB as the target driver, click Replace Driver.
+   - Then once more for USB 3, after building: start the app; it switches the adapter to
+     USB 3, which Windows treats as a new device and gives the Wi-Fi driver again (the app
+     says so). Leave it plugged in, run Zadig again (WinUSB), and start the app again.
+     Windows remembers this for that port; another port needs it once more.
    - Note: while it has WinUSB the adapter no longer works as Wi-Fi on this PC.
      To undo: Device Manager > the device > Uninstall device (tick delete driver), replug.
 
@@ -24,14 +28,13 @@ FPV_Snowcatcher on Windows 10 / 11
    (Double-clicking scripts\build-windows.ps1 does nothing useful: Windows only opens it in Notepad.)
 
 5. Run: double-click  dist\FPV_Snowcatcher\fpv-snowcatcher.exe
-   A console window opens beside the app; that is expected for now.
-   If the app cannot start (no adapter, wrong driver, USB 2 ...) the console
-   shows why and waits for Enter.
+   Only the app's window opens. If the app cannot start (no adapter, wrong driver,
+   USB 2 ...) a message box says why; the log is fpv-snowcatcher.log next to the app.
 
 Speed test (no adapter needed): double-click  bench-windows.cmd
 It decodes a test signal and says how many times faster than real time this PC is
-(it reports the speed on two cores, as the live app runs; a Mac does about 3.7x,
-and the live app needs about 1.3x or more).
+(it reports the speed on three cores, as the live app runs: demodulator and the decoder's two
+halves; a Mac does about 5.6x, and the live app needs about 1.3x or more).
 
 Keys: R record, S scan, A auto tune, F full screen, H hide controls,
 Up/Down channel, Left/Right band, Q quit.

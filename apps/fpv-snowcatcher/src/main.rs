@@ -2,6 +2,9 @@
 //!
 //! `live` shows the picture full screen; `record` saves raw IQ; `probe`, `channels`, `bringup` help with setup.
 
+// Windows: a windowed program, so double-clicking it opens no console window (see `console`)
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use fpv_dsp::channels::{Band, Channel};
@@ -30,6 +33,9 @@ enum Command {
     Bench {
         #[arg(long, default_value_t = 4.0)]
         seconds: f64,
+        /// Share of blocks (%) replaced by stand-ins, as the live app does for data lost on the way.
+        #[arg(long, default_value_t = 0.0)]
+        lost: f64,
     },
     /// Scans the band and lists the channels with a signal (no window).
     Scan,
@@ -93,6 +99,9 @@ enum Command {
         /// Stream without saving anything: a USB test (no window, no disk) that reports dropped and stray data.
         #[arg(long)]
         discard: bool,
+        /// Also write the second antenna (path B) to `<out>-b.cs16`, recorded at the same moments.
+        #[arg(long)]
+        path_b: bool,
     },
     /// Live view, full screen on any display. Keys: F full screen, H overlay, arrows channel / band, Q quit.
     Live {
@@ -117,15 +126,85 @@ enum Command {
 }
 
 fn main() {
-    if let Err(e) = run() {
+    #[cfg(windows)]
+    console::attach();
+    // a panic goes into the log too (on Windows, double-clicked, there is no console to see it in)
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("{info}");
+        default_hook(info);
+    }));
+    let r = run();
+    if let Err(e) = &r {
         eprintln!("error: {e:#}");
         log::error!("{e:#}");
-        // double-clicked on Windows: the console closes with the program, so keep the message on screen
-        if cfg!(windows) {
-            eprintln!("\nPress Enter to close.");
+        #[cfg(windows)]
+        console::show_error(&format!("{e:#}"));
+    }
+    #[cfg(windows)]
+    console::done();
+    if r.is_err() {
+        std::process::exit(1);
+    }
+}
+
+/// Windows: the program is a windowed one (no console window when double-clicked). Run from a command prompt, it
+/// writes into that prompt's window; started with a command but no prompt (a shortcut), it opens a console of its
+/// own and waits for Enter at the end, so the output can be read. Errors with no console go in a message box.
+#[cfg(windows)]
+mod console {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Console::{
+        ATTACH_PARENT_PROCESS, AllocConsole, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+
+    /// 0: no console; 1: the prompt's (or output redirected); 2: our own.
+    static KIND: AtomicU8 = AtomicU8::new(0);
+
+    pub fn attach() {
+        unsafe {
+            let h = GetStdHandle(STD_OUTPUT_HANDLE);
+            // output redirected to a file or pipe (leave it), or a prompt to write into
+            let redirected = !h.is_null() && h != INVALID_HANDLE_VALUE;
+            let kind = if redirected || AttachConsole(ATTACH_PARENT_PROCESS) != 0 {
+                1
+            } else if std::env::args_os().len() > 1 && AllocConsole() != 0 {
+                2
+            } else {
+                0
+            };
+            KIND.store(kind, Ordering::Relaxed);
+            if kind == 1 && h.is_null() {
+                // (the prompt has already printed its next prompt line: start on a fresh line)
+                println!();
+            }
+        }
+    }
+
+    pub fn show_error(msg: &str) {
+        if KIND.load(Ordering::Relaxed) != 0 {
+            return;
+        }
+        let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (text, title) = (w(msg), w("FPV_Snowcatcher"));
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+    }
+
+    /// Our own console closes with the program: keep it until Enter.
+    pub fn done() {
+        if KIND.load(Ordering::Relaxed) == 2 {
+            println!("\nPress Enter to close.");
             let _ = std::io::stdin().read_line(&mut String::new());
         }
-        std::process::exit(1);
     }
 }
 
@@ -172,8 +251,9 @@ fn run() -> Result<()> {
             gain_db,
             centre,
             discard,
-        } => record::run(mhz, &out, seconds, gain_db, centre, discard),
-        Command::Bench { seconds } => bench(seconds),
+            path_b,
+        } => record::run(mhz, &out, seconds, gain_db, centre, discard, path_b),
+        Command::Bench { seconds, lost } => bench(seconds, lost),
         Command::Channels => {
             for band in Band::ALL {
                 let list: Vec<String> = (1..=8)
@@ -509,33 +589,50 @@ fn init_log() {
 /// See `Command::Bench`. The signal: NTSC lines (sync, blanking, a luminance ramp, a colour burst) with vertical
 /// sync every 262.5 lines, frequency-modulated at the levels seen from a real transmitter (sync tip -6 MHz,
 /// blanking -2.3 MHz, white +4 MHz) on a carrier 7 MHz above the centre, plus a little noise.
-fn bench(seconds: f64) -> Result<()> {
+fn bench(seconds: f64, lost_pct: f64) -> Result<()> {
     use fpv_dsp::{Cf32, DecoderOpts, FrontEnd, FrontEndOpts};
     use std::time::{Duration, Instant};
     const FS: f64 = 40e6;
     const BLOCK: usize = 8192;
     let line_s = 63.555e-6;
+    let opts = DecoderOpts {
+        repair: true,
+        smooth_lines: true,
+        ..Default::default()
+    };
+    // as live: the front end demodulates; the decoder (on two threads: its filter half here, its track half on a
+    // second thread) builds the picture row by row for the window
     let mut fe = FrontEnd::new(
         FS,
         7e6,
         None,
-        DecoderOpts {
-            repair: true,
-            smooth_lines: true,
-            ..Default::default()
-        },
+        opts,
         FrontEndOpts {
             channel_filter: true,
         },
     );
+    let mut dec = fpv_dsp::Decoder::new(
+        fe.fs_demod(),
+        Some(Box::new(|_: &fpv_dsp::decoder::Frame| {})),
+        opts,
+    );
+    dec.set_line_sink(Some(Box::new(|_: &fpv_dsp::decoder::Lines| {})));
+    let mut dec = dec.two_core();
     let (mut phase, mut t) = (0f64, 0f64);
     let mut rng = 0x2545_f491_4f6c_dd1du64;
     let mut buf = vec![Cf32::new(0.0, 0.0); BLOCK];
     let total = (seconds * FS) as usize;
-    let (mut busy, mut busy_demod) = (Duration::ZERO, Duration::ZERO);
+    let mut busy_demod = Duration::ZERO;
     let (mut disc, mut bad) = (Vec::new(), Vec::new());
     let mut done = 0;
+    let (mut lost_acc, mut n_lost) = (0.0f64, 0u64);
     while done < total {
+        lost_acc += lost_pct / 100.0;
+        let stand_in = lost_acc >= 1.0;
+        if stand_in {
+            lost_acc -= 1.0;
+            n_lost += 1;
+        }
         for x in buf.iter_mut() {
             let line = (t / line_s).floor();
             let u = (t - line * line_s) / line_s; // 0..1 across the line
@@ -574,37 +671,46 @@ fn bench(seconds: f64) -> Result<()> {
             );
             t += 1.0 / FS;
         }
-        // the two stages timed apart: demodulation (filters, FM discriminator), then the video decoder
+        if stand_in {
+            let last = buf[0];
+            fe.stand_in(last, &mut buf);
+        }
+        // the stages timed apart: demodulation (filters, FM discriminator), then the video decoder's two halves
         let t0 = Instant::now();
         fe.demod(&buf, &mut disc, Some(&mut bad));
-        let t1 = Instant::now();
-        fe.decoder_mut()
-            .decode(&disc, Some(bad.as_slice()).filter(|b| !b.is_empty()));
-        busy += t0.elapsed();
-        busy_demod += t1 - t0;
+        busy_demod += t0.elapsed();
+        dec.decode(&disc, Some(bad.as_slice()).filter(|b| !b.is_empty()));
         done += BLOCK;
     }
-    let st = fe.stats();
+    let st = dec.finish();
+    let (busy_filter, busy_track) = dec.busy();
     let secs = done as f64 / FS;
-    let (demod, decode) = (
+    let (demod, filter, track) = (
         busy_demod.as_secs_f64() / secs,
-        (busy - busy_demod).as_secs_f64() / secs,
+        busy_filter.as_secs_f64() / secs,
+        busy_track.as_secs_f64() / secs,
     );
-    // live, the two stages run on two cores: the busier one sets the pace
-    let x = 1.0 / demod.max(decode);
+    // live, the three stages run on three cores: the busiest one sets the pace
+    let x = 1.0 / demod.max(filter).max(track);
     let msg = format!(
-        "bench: {secs:.1} s of 40 MS/s signal: demod {:.0}% + decoder {:.0}% of a core; on two cores {x:.2}x real time \
-         (one core {:.2}x), {} lock {:.0}%, {} fields",
+        "bench: {secs:.1} s of 40 MS/s signal: demod {:.0}% + decoder {:.0}% + {:.0}% of a core; on three cores \
+         {x:.2}x real time (one core {:.2}x), {} lock {:.0}%, {} fields{}",
         100.0 * demod,
-        100.0 * decode,
-        1.0 / (demod + decode),
+        100.0 * filter,
+        100.0 * track,
+        1.0 / (demod + filter + track),
         st.std_name,
         if st.lines > 0 {
             100.0 * st.lines_locked as f64 / st.lines as f64
         } else {
             0.0
         },
-        st.fields
+        st.fields,
+        if n_lost > 0 {
+            format!(", {n_lost} blocks stood in")
+        } else {
+            String::new()
+        }
     );
     log::info!("{msg}");
     println!("{msg}");

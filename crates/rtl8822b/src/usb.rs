@@ -28,9 +28,15 @@ pub enum UsbError {
     #[error("adapter in use by another program ({0})")]
     Busy(String),
     #[error(
-        "Windows is using its Wi-Fi driver for the adapter: give it the WinUSB driver with Zadig (README-WINDOWS.txt step 3)"
+        "Windows is using its Wi-Fi driver for the adapter: give it the WinUSB driver with Zadig (user guide, section 4.3)"
     )]
     WrongDriver,
+    /// After the USB 3 switch: the adapter comes back as a new device (USB 3 is a different port to Windows), and
+    /// Windows gives that its Wi-Fi driver, so WinUSB is needed once more, for the USB 3 device.
+    #[error(
+        "the adapter switched to USB 3, and Windows gave it the Wi-Fi driver again (to Windows, the adapter on USB 3 is a new device). Leave it plugged in, run Zadig again and install WinUSB for it (Options > List All Devices). That is needed once for each USB port; if Windows keeps putting the Wi-Fi driver back, see the user guide, section 4.3."
+    )]
+    WrongDriverUsb3,
     #[error("USB: {0}")]
     Usb(String),
     #[error("register read 0x{addr:04x} failed: {why}")]
@@ -148,6 +154,10 @@ impl Usb {
                         if u.superspeed { "USB 3" } else { "still USB 2" }
                     );
                     return Ok(u);
+                }
+                Err(UsbError::WrongDriver) if t0.elapsed() > Duration::from_secs(12) => {
+                    log::warn!("usb: back on USB 3 with Windows' Wi-Fi driver, not WinUSB");
+                    return Err(UsbError::WrongDriverUsb3);
                 }
                 Err(e) if t0.elapsed() > Duration::from_secs(12) => return Err(e),
                 Err(_) => std::thread::sleep(Duration::from_millis(500)),

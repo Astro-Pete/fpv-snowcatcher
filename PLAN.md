@@ -168,6 +168,17 @@ Rust captures decode correctly in both Rust and C++.
 > mode): live, 0.2-0.6 ms from a row decoded to the GPU, ~250-370 rows per repaint. To do: measure glass-to-glass delay (LED + 240 fps camera), thread priorities, gain control, an on-screen channel picker, test on
 > Windows and on the TV.
 
+> **Performance (2026-12-11), for slower PCs** (an old 4-core i7 managed only 1.14x and lost ~37 % of the data live):
+> the speed test (`bench`) now builds the picture as the window does (it skipped that, ~20 % of the decoder's work);
+> smooth lines' slant search computes each pixel's brightness once (same output); the channel filter runs tap by tap
+> over all outputs so it vectorises (bit-identical); and the decoder runs on **two threads** (`fpv_dsp::two_core`, as
+> PlayRX's two-core patch: the per-sample filters on the decode thread, the rest on a second, the filter half using the
+> track half's line period / levels / standard as of 4 blocks earlier, so the output is the same from run to run;
+> 49-55 dB against one-thread decoding, differing only in single pixels of the interpolated lines). Live, the
+> demodulator stands in for lost banks only while it keeps up (otherwise falling behind fed itself), and its load
+> counts the stand-ins. Mac speed test: 3.0x -> 5.6x real time (demod 16 %, decoder 13 % + 18 %). Windows has no
+> console window now (a windowed program that attaches to a command prompt's console when run from one).
+
 - Pipeline: receiver → DSP → display, each on its own thread with set priority.
 - **Low-latency display:** upload each line as soon as it is decoded (as PlayRX's low-latency mode does), present
   mode Immediate/Mailbox, no extra frame buffering; full screen on any display (TV).

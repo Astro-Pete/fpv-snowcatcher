@@ -131,6 +131,22 @@ Windows normally gives the adapter its Wi-Fi driver. FPV_Snowcatcher needs the g
 4. Pick the adapter (it shows as an 802.11ac device; for the T3U Plus the USB ID is **2357 0138**).
 5. Choose **WinUSB** as the target driver and click **Replace Driver**.
 
+**Then a second time, for USB 3.** A freshly plugged-in adapter starts on USB 2, and the app switches it to USB 3 when it starts. To Windows, the adapter on USB 3 is a new device, and Windows gives it the Wi-Fi driver again. So the first time on each PC:
+
+1. Start FPV_Snowcatcher. It switches the adapter to USB 3, then says Windows gave it the Wi-Fi driver again.
+2. Leave the adapter plugged in, run Zadig again, and install WinUSB for it as before.
+3. Start FPV_Snowcatcher again.
+
+Windows remembers this for that USB port. Using a different port needs the same two steps once more.
+
+**If Windows keeps putting the Wi-Fi driver back.** On some PCs Windows Update has installed a newer Realtek driver for the adapter. Windows then picks that driver again each time the adapter restarts, and the app restarts it every time it opens it. To stop this:
+
+1. **Stop Windows downloading drivers:** Control Panel > System > **Advanced system settings** > Hardware > **Device Installation Settings** > **No**. This applies to every device on the PC: new drivers then come only from installing them yourself.
+2. **Remove the Realtek driver package.** In a command prompt opened with **Run as administrator**, run `pnputil /enum-drivers`. Find the entry whose provider is **Realtek** and whose class is **Net** (the adapter's Wi-Fi driver), note its published name (`oemNN.inf`), and run `pnputil /delete-driver oemNN.inf /uninstall /force`. Leave any Realtek entry that belongs to another device, such as the PC's own Wi-Fi card.
+3. **Run Zadig again** and install WinUSB for the adapter, as above.
+
+The adapter then stays on WinUSB, and no longer works as a normal Wi-Fi card on that PC.
+
 While it has WinUSB, the adapter no longer works as Wi-Fi on that PC. To undo it: **Device Manager >** the adapter **> Uninstall device**, tick to delete the driver, then unplug and replug it.
 
 ### 4.4 Getting the Source
@@ -149,11 +165,11 @@ Double-click **build-windows.cmd** in the project folder.
 - It ends with **Built.** and opens the folder with the app, or with **BUILD FAILED** and the reason.
 - The window stays open until you press a key, so you can read or copy the messages.
 
-The app is `dist\FPV_Snowcatcher\fpv-snowcatcher.exe`, next to its firmware folder. Start it by double-clicking it (a shortcut on the desktop or taskbar is handy). A console window opens beside it: if the app cannot start, the console says why and waits for Enter.
+The app is `dist\FPV_Snowcatcher\fpv-snowcatcher.exe`, next to its firmware folder. Start it by double-clicking it (a shortcut on the desktop or taskbar is handy). Only the app's window opens: if the app cannot start, a message box says why, and the log (`fpv-snowcatcher.log`, next to the app) has the details.
 
 ### 4.6 Speed Test
 
-Double-click **bench-windows.cmd** (no adapter needed). It decodes a test signal and says how many times faster than real time the PC decodes. The live app needs about **1.3x or more**; a Ryzen 7 mini PC manages about 2x.
+Double-click **bench-windows.cmd** (no adapter needed). It decodes a test signal and says how many times faster than real time the PC decodes. It times the three stages the live app runs on three cores (the demodulator and the decoder's two halves); the busiest sets the pace. The live app needs about **1.3x or more**.
 
 ---
 
@@ -218,6 +234,8 @@ The `probe` command lists the adapters it finds and the USB link each is on:
 |---|---|
 | Mac (Terminal) | `/Applications/FPV_Snowcatcher.app/Contents/MacOS/fpv-snowcatcher probe` |
 | Windows (in the app's folder) | `fpv-snowcatcher.exe probe` |
+
+On Windows, a command's output goes into the command prompt it was typed in, and can appear after the prompt's next line: press Enter for a fresh prompt.
 
 Straight after plugging in, `probe` shows **USB 2**: that is the adapter's starting mode, and the app switches it when it starts. If the app later still reports USB 2, use another port (section 6.2).
 
@@ -417,12 +435,13 @@ The log starts afresh each time the app runs, so copy it before starting the app
 | No adapter found | Section 6.1: close other programs using it, unplug for five seconds, replug into USB 3 |
 | Adapter on USB 2 | Section 6.2: a different USB 3 port, no hub or extension lead |
 | "Windows is using its Wi-Fi driver for the adapter" | Install the WinUSB driver (section 4.3) |
+| "The adapter switched to USB 3, and Windows gave it the Wi-Fi driver again" | Leave it plugged in and run Zadig again (section 4.3, "Then a second time"). If it keeps coming back: section 4.3, "If Windows keeps putting the Wi-Fi driver back" |
 | NO SIGNAL | Check the drone is powered and on the channel shown; press S to find it |
 | Picture breaks into blocks or streaks (Windows) | Section 12 |
 | Picture stalls after a while and does not come back | The drone's transmitter has stopped (section 11): check its battery and lead |
 | The PC makes connect sounds repeatedly | Unplug the adapter: that stops it at once, no restart needed. Then try another port |
 | Auto tune finds nothing | Bring the drone closer, or use Scan (S) and click the channel |
-| The app does not open on Windows | Read the console window's message; run the speed test (section 4.6) to check the processor |
+| The app does not open on Windows | Read the message box, or the log next to the app; run the speed test (section 4.6) to check the processor |
 | Recording stopped by itself | The disk filled up or was unplugged: the app says which. Choose another folder |
 
 ---

@@ -17,17 +17,26 @@ Getting started
      choose WinUSB, click Replace Driver.
    - Or install PlayRX (https://github.com/scerstt/PlayRX/releases/tag/v0.9.3.43) and accept its
      driver install.
+   Then once more for USB 3: start fpv-snowcatcher.exe; it switches the adapter to USB 3, which
+   Windows treats as a new device and gives the Wi-Fi driver again, and the app says so. Leave the
+   adapter plugged in, run Zadig again (WinUSB, Replace Driver), and start the app again. Windows
+   remembers it for that port; another port needs the same once more.
+   If Windows keeps putting the Wi-Fi driver back (Windows Update installed a newer Realtek one):
+   turn off automatic driver downloads (Advanced system settings > Hardware > Device Installation
+   Settings > No), remove the Realtek package with pnputil, then Zadig again: user guide section 4.3.
    While it has WinUSB the adapter no longer works as Wi-Fi on this PC. To undo: Device Manager >
    the adapter > Uninstall device (tick delete driver), then replug it.
 
 3. Plug the adapter into a USB 3 port (blue or marked SS; on a desktop or mini PC, a rear port;
    no hub or extension lead), power the drone, and double-click fpv-snowcatcher.exe.
    Windows SmartScreen may warn about an unrecognised app: click More info, then Run anyway.
-   A console window opens beside the app: if the app cannot start, it says why there.
+   Only the app's window opens. If the app cannot start, a message box says why; the log is
+   fpv-snowcatcher.log in this folder.
 
 If the adapter is not found, or the app says it is on USB 2: close anything else using it
 (PlayRX, a kepyur browser tab), unplug it for five seconds, plug it into a USB 3 port and start
-the app again. "fpv-snowcatcher.exe probe" in a command prompt here lists the adapters found.
+the app again. "fpv-snowcatcher.exe probe" in a command prompt here lists the adapters found
+(its output can appear after the next prompt line: press Enter for a fresh prompt).
 
 The processor must support AVX2 (every AMD Ryzen, Intel Core from 2013 on, Intel N100).
 "fpv-snowcatcher.exe bench" tests the decoding speed: the live app needs about 1.3x or more.

@@ -336,16 +336,21 @@ impl FrontEnd {
                 self.cr.extend_from_slice(&self.yr);
                 self.ci.extend_from_slice(&self.yi);
                 if self.opts.channel_filter {
+                    // Each tap over all outputs (contiguous, so it vectorises); each output still sums in the same
+                    // order (centre, then taps 0, 1, 2, ...), so the result is the same to the bit.
                     let (r, q, c) = (&self.cr, &self.ci, &self.ch);
-                    for j in 0..ny {
-                        let mut a = c[CH / 2] * r[j + CH / 2];
-                        let mut b = c[CH / 2] * q[j + CH / 2];
-                        for t in 0..CH / 2 {
-                            a += c[t] * (r[j + t] + r[j + CH - 1 - t]);
-                            b += c[t] * (q[j + t] + q[j + CH - 1 - t]);
+                    for (y, x) in [(&mut self.yr, r), (&mut self.yi, q)] {
+                        let cc = c[CH / 2];
+                        for (yj, &xj) in y.iter_mut().zip(&x[CH / 2..CH / 2 + ny]) {
+                            *yj = cc * xj;
                         }
-                        self.yr[j] = a;
-                        self.yi[j] = b;
+                        for t in 0..CH / 2 {
+                            let ct = c[t];
+                            let (lo, hi) = (&x[t..t + ny], &x[CH - 1 - t..CH - 1 - t + ny]);
+                            for ((yj, &a), &b) in y.iter_mut().zip(lo).zip(hi) {
+                                *yj += ct * (a + b);
+                            }
+                        }
                     }
                 }
                 if ny > 0 {

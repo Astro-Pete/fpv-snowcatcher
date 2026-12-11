@@ -4,7 +4,8 @@
 //! Ported so far: sync and luma filters (classic and comb), adaptive comb, acquisition, sync-gated levels,
 //! the line PLL with freewheel and re-phase, vertical sync and fields, burst PLL and colour (NTSC, PAL-D),
 //! sparkle repair, smooth lines (edge-based line averaging), woven frames.
-//! Not yet: denoise, edge colour, still weave, the widescreen signal, two-core decoding, async frames.
+//! Two-core decoding (the filter half and the track half on two threads): `two_core`.
+//! Not yet: denoise, edge colour, still weave, the widescreen signal, async frames.
 
 use crate::Cf32;
 use crate::biquad::{Biquad, group_delay};
@@ -209,11 +210,6 @@ pub struct Decoder {
     n: u64,
     luma_ring: Box<[f32; RING]>,
     chroma_ring: Box<[Cf32; RING]>,
-    m_ring: Box<[f32; RING]>,
-    cin_ring: Box<[f32; RING]>,
-    wide_ring: Box<[f32; RING]>,
-    lf_ring: Box<[f32; RING]>,
-    d_ring: Box<[f32; RING]>,
     bad_ring: Box<[u8; RING]>,
     // colour
     cl_r1: Biquad,
@@ -232,26 +228,8 @@ pub struct Decoder {
     prev_uv: Vec<Cf32>,
     comb_on: bool,
     cdel_comb: f64,
-    // the filter half
-    lp_sync: Biquad,
-    lp_luma: Biquad,
-    lp_luma2: Biquad,
-    lp_wide: Biquad,
-    bp_chroma: Biquad,
-    lp_vert: Biquad,
-    luma_notch: Biquad,
-    luma_notch_w: Biquad,
-    med_a: f32,
-    med_b: f32,
-    vdiff: f32,
-    cfade: f32,
-    csrc: f32,
-    nf: u64,
-    a_t: f64,
-    a_depth: f32,
-    a_comb: bool,
-    a_std: Option<&'static VideoStd>,
-    a_std_done: Option<&'static VideoStd>,
+    /// The filter half (None while it runs elsewhere: `two_core`).
+    filt: Option<Box<FilterHalf>>,
     // pulses and lines
     low: bool,
     longrun: bool,
@@ -305,6 +283,10 @@ pub struct Decoder {
 
 impl Decoder {
     pub fn new(fs: f64, sink: Option<FrameSink>, o: DecoderOpts) -> Self {
+        let o = DecoderOpts {
+            width: o.width.clamp(1, MAX_W),
+            ..o
+        };
         let lp_luma = Biquad::lowpass(3.0e6, fs, 0.54);
         let lp_luma2 = Biquad::lowpass(3.0e6, fs, 1.31);
         let lp_wide = Biquad::lowpass(4.8e6, fs, 0.6);
@@ -327,11 +309,6 @@ impl Decoder {
             n: 0,
             luma_ring: ring(0.0),
             chroma_ring: ring(Cf32::new(0.0, 0.0)),
-            m_ring: ring(0.0),
-            cin_ring: ring(0.0),
-            wide_ring: ring(0.0),
-            lf_ring: ring(0.0),
-            d_ring: ring(0.0),
             bad_ring: ring(0),
             // chroma: mixed down by the subcarrier, 4th-order Butterworth low-pass at 1.2 MHz (U/V bandwidth)
             cl_r1: Biquad::lowpass(1.2e6, fs, 0.54),
@@ -350,25 +327,13 @@ impl Decoder {
             prev_uv: Vec::new(),
             comb_on: false,
             cdel_comb: 0.21e-6 * fs + (classic - comb),
-            lp_sync: Biquad::lowpass(1.0e6, fs, Q_BUTTERWORTH),
-            lp_luma,
-            lp_luma2,
-            lp_wide,
-            bp_chroma: Biquad::default(),
-            lp_vert: Biquad::lowpass(1.0e6, fs, Q_BUTTERWORTH),
-            luma_notch: Biquad::default(),
-            luma_notch_w: Biquad::default(),
-            med_a: 0.0,
-            med_b: 0.0,
-            vdiff: 0.0,
-            cfade: 0.0,
-            csrc: 0.0,
-            nf: 0,
-            a_t: 0.0,
-            a_depth: 0.0,
-            a_comb: false,
-            a_std: None,
-            a_std_done: None,
+            filt: Some(Box::new(FilterHalf::new(
+                fs,
+                lp_luma,
+                lp_luma2,
+                lp_wide,
+                o.adaptive_comb,
+            ))),
             low: false,
             longrun: false,
             low_start: 0,
@@ -437,6 +402,9 @@ impl Decoder {
     ) {
         self.o.repair = repair;
         self.o.adaptive_comb = adaptive_comb;
+        if let Some(f) = self.filt.as_mut() {
+            f.adaptive = adaptive_comb;
+        }
         self.o.smooth_lines = smooth_lines;
         self.o.colour = colour;
     }
@@ -471,110 +439,52 @@ impl Decoder {
 
     /// Discriminator output (MHz) -> frames. `bad`: the front end's click marks (sparkle repair).
     pub fn decode(&mut self, d: &[f32], bad: Option<&[u8]>) {
+        // one sample at a time through both halves: the filter half sees the track half's values as they are
+        let Some(mut f) = self.filt.take() else {
+            return;
+        };
         match bad {
             Some(b) => {
                 for (&x, &bd) in d.iter().zip(b) {
-                    self.push(x, bd);
+                    let y = f.sample(x, self.published());
+                    self.track(y, bd);
                 }
             }
             None => {
                 for &x in d {
-                    self.push(x, 0);
+                    let y = f.sample(x, self.published());
+                    self.track(y, 0);
                 }
             }
         }
+        self.filt = Some(f);
     }
 
+    /// What the filter half uses of the track half's state.
     #[inline(always)]
-    fn push(&mut self, d: f32, bad: u8) {
-        self.a_t = self.t;
-        self.a_depth = self.blank - self.tip;
-        self.a_comb = self.comb_on;
-        self.a_std = Some(self.std_);
-        self.filter(d, bad);
-        self.track();
+    pub(crate) fn published(&self) -> Published {
+        Published {
+            t: self.t,
+            depth: self.blank - self.tip,
+            comb: self.comb_on,
+            std: self.std_,
+        }
     }
 
-    /// The filter half: sync path, luma, the colour signal.
-    #[inline(always)]
-    fn filter(&mut self, d: f32, bad: u8) {
-        if self.a_std != self.a_std_done {
-            // a new video standard (acquisition): the filters at its subcarrier
-            let fsc = subcarrier(self.a_std.unwrap_or(&NTSC));
-            // the subcarrier out of the picture (also the B/W herringbone)
-            self.luma_notch
-                .set_coefficients(&Biquad::notch(fsc, self.fs, 1.5));
-            self.luma_notch_w
-                .set_coefficients(&Biquad::notch(fsc, self.fs, 1.5));
-            // comb: the colour band of the line difference
-            self.bp_chroma
-                .set_coefficients(&Biquad::bandpass(fsc, self.fs, 1.0));
-            self.a_std_done = self.a_std;
-        }
-        let n = self.nf;
-        self.nf += 1;
-        self.bad_ring[ri(n)] = bad;
-        // sync path: 1 MHz LP + 3-point median
-        let s = self.lp_sync.run(d);
-        self.m_ring[ri(n)] = self
-            .med_a
-            .min(self.med_b)
-            .max(self.med_a.max(self.med_b).min(s));
-        self.med_b = self.med_a;
-        self.med_a = s;
-        if self.a_comb {
-            // NTSC colour flips phase from one line to the next. Half the difference with the same point one line
-            // earlier is colour plus vertical detail; band-passing it at the subcarrier leaves the colour, and the
-            // brightness is the wide signal minus that. No notch, so no ringing.
-            let w = self.lp_wide.run(d);
-            self.wide_ring[ri(n)] = w;
-            let mut wp = w;
-            let qpos = n as f64 - self.a_t;
-            if qpos > 1.0 {
-                let q0 = qpos as i64;
-                let fr = (qpos - q0 as f64) as f32;
-                let (a, b) = (self.wide_ring[ri_i(q0)], self.wide_ring[ri_i(q0 + 1)]);
-                wp = a + (b - a) * fr;
-            }
-            let mut luma = w - self.bp_chroma.run(0.5 * (w - wp));
-            let lf = self.lp_vert.run(w);
-            self.lf_ring[ri(n)] = lf;
-            let ln = self.luma_notch_w.run(w);
-            self.cfade = 0.0;
-            self.d_ring[ri(n)] = d;
-            self.csrc = d;
-            if self.o.adaptive_comb && qpos > 1.0 {
-                // how different the line before is, below the colour band, in sync depths; past ~0.25 fall back,
-                // fully by ~0.6
-                let q0 = qpos as i64;
-                let fr = (qpos - q0 as f64) as f32;
-                let (pa, pb) = (self.lf_ring[ri_i(q0)], self.lf_ring[ri_i(q0 + 1)]);
-                let dv = (lf - (pa + (pb - pa) * fr)).abs();
-                self.vdiff += (dv - self.vdiff) * 0.35;
-                let depth = self.a_depth.max(0.2);
-                self.cfade = ((self.vdiff / depth - 0.25) / 0.35).clamp(0.0, 1.0);
-                luma += (ln - luma) * self.cfade;
-                // and the colour combed too: keeps the colour, cancels brightness detail that continues down
-                let (da, db) = (self.d_ring[ri_i(q0)], self.d_ring[ri_i(q0 + 1)]);
-                self.csrc = 0.5 * (d - (da + (db - da) * fr));
-            }
-            self.luma_ring[ri(n)] = luma;
-        } else {
-            let l = self.lp_luma.run(d);
-            let l = self.lp_luma2.run(l);
-            self.luma_ring[ri(n)] = self.luma_notch.run(l);
-        }
-        // (cfade and csrc keep their last values in classic mode, as upstream's members do)
-        self.cin_ring[ri(n)] = (if self.a_comb { self.csrc } else { d }) * (1.0 - self.cfade);
+    /// Takes the filter half out (to run it on another thread: `TwoCore`).
+    pub(crate) fn take_filter(&mut self) -> Option<Box<FilterHalf>> {
+        self.filt.take()
     }
 
     /// The track half: colour, the line grid, drawing the lines, the pictures.
     #[inline(always)]
-    fn track(&mut self) {
-        let m = self.m_ring[ri(self.n)];
+    pub(crate) fn track(&mut self, y: Filtered, bad: u8) {
+        self.luma_ring[ri(self.n)] = y.luma;
+        self.bad_ring[ri(self.n)] = bad;
+        let m = y.m;
         if self.o.colour {
             // the oscillator's phase belongs to the absolute sample index: burst and picture share it
-            let c = self.cin_ring[ri(self.n)] * self.lo.conj();
+            let c = y.cin * self.lo.conj();
             self.lo *= self.lo_step;
             if self.n & 4095 == 0 {
                 self.lo /= self.lo.norm();
@@ -1370,37 +1280,219 @@ fn own_line(out: &mut [u8], f: &[u8], upper: bool, w: usize, r: usize) -> usize 
     line
 }
 
-/// The picture line between field rows (upper: r and r + 1; lower: r - 1 and r); returns the line.
+/// The picture line between field rows (upper: r and r + 1; lower: r - 1 and r); returns the line. Each pixel is
+/// the average of the two rows along whichever of five slants (-2..=2 pixels) matches best, straight down
+/// preferred; the first best wins on a tie.
 fn between_line(out: &mut [u8], f: &[u8], upper: bool, w: usize, act: usize, r: usize) -> usize {
     let rowb = w * 4;
-    let lum = |px: &[u8]| i32::from(px[0]) + 2 * i32::from(px[1]) + i32::from(px[2]);
     let line = if upper { 2 * r + 1 } else { 2 * r };
     let rp = if upper { r } else { r.saturating_sub(1) };
     let rq = if upper { (r + 1).min(act - 1) } else { r };
     let p = &f[rp * rowb..(rp + 1) * rowb];
     let q = &f[rq * rowb..(rq + 1) * rowb];
     let dst = &mut out[line * rowb..(line + 1) * rowb];
-    for x in 0..w as i32 {
+    // brightness of each pixel of the two rows, once (R + 2G + B)
+    let mut lp = [0i32; MAX_W];
+    let mut lq = [0i32; MAX_W];
+    let lum = |px: &[u8]| i32::from(px[0]) + 2 * i32::from(px[1]) + i32::from(px[2]);
+    for (x, (a, b)) in p
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(q.as_chunks::<4>().0)
+        .enumerate()
+        .take(MAX_W)
+    {
+        lp[x] = lum(a);
+        lq[x] = lum(b);
+    }
+    let pick = |x: usize, d: i32| -> i32 {
+        let (xp, xq) = (x as i32 + d, x as i32 - d);
+        (lp[xp as usize] - lq[xq as usize]).abs() + if d != 0 { 24 + 8 * d.abs() } else { 0 }
+    };
+    for x in 0..w.min(MAX_W) {
         let (mut best, mut bc) = (0i32, i32::MAX);
-        for d in -2..=2 {
-            let (xp, xq) = (x + d, x - d);
-            if xp < 0 || xp >= w as i32 || xq < 0 || xq >= w as i32 {
-                continue;
+        if x >= 2 && x + 2 < w {
+            for d in -2..=2 {
+                let c = pick(x, d);
+                if c < bc {
+                    bc = c;
+                    best = d;
+                }
             }
-            let c = (lum(&p[xp as usize * 4..]) - lum(&q[xq as usize * 4..])).abs()
-                + if d != 0 { 24 + 8 * d.abs() } else { 0 }; // prefer straight down
-            if c < bc {
-                bc = c;
-                best = d;
+        } else {
+            for d in -2..=2i32 {
+                let (xp, xq) = (x as i32 + d, x as i32 - d);
+                if xp < 0 || xp >= w as i32 || xq < 0 || xq >= w as i32 {
+                    continue;
+                }
+                let c = pick(x, d);
+                if c < bc {
+                    bc = c;
+                    best = d;
+                }
             }
         }
-        let a = &p[(x + best) as usize * 4..(x + best) as usize * 4 + 4];
-        let b = &q[(x - best) as usize * 4..(x - best) as usize * 4 + 4];
+        let (ia, ib) = (
+            (x as i32 + best) as usize * 4,
+            (x as i32 - best) as usize * 4,
+        );
+        let (a, b) = (&p[ia..ia + 4], &q[ib..ib + 4]);
+        let o = &mut dst[x * 4..x * 4 + 4];
         for k in 0..4 {
-            dst[x as usize * 4 + k] = ((u16::from(a[k]) + u16::from(b[k]) + 1) >> 1) as u8;
+            o[k] = ((u16::from(a[k]) + u16::from(b[k]) + 1) >> 1) as u8;
         }
     }
     line
+}
+
+/// The widest picture the decoder draws (`DecoderOpts::width`).
+const MAX_W: usize = 1024;
+
+/// The track half's values the filter half uses (two-core: as of a few blocks ago).
+#[derive(Clone, Copy)]
+pub(crate) struct Published {
+    /// Line period (samples).
+    pub t: f64,
+    /// Sync depth (blank - tip).
+    pub depth: f32,
+    /// NTSC comb brightness on.
+    pub comb: bool,
+    pub std: &'static VideoStd,
+}
+
+/// One sample out of the filter half: the sync path after its median, the brightness, the colour signal before
+/// mixing.
+#[derive(Clone, Copy)]
+pub(crate) struct Filtered {
+    pub m: f32,
+    pub luma: f32,
+    pub cin: f32,
+}
+
+/// The filter half: the per-sample filters (sync, brightness, comb, adaptive comb). Everything it keeps is its own;
+/// of the track half it only uses `Published`.
+pub(crate) struct FilterHalf {
+    fs: f64,
+    pub(crate) adaptive: bool,
+    lp_sync: Biquad,
+    lp_luma: Biquad,
+    lp_luma2: Biquad,
+    lp_wide: Biquad,
+    bp_chroma: Biquad,
+    lp_vert: Biquad,
+    luma_notch: Biquad,
+    luma_notch_w: Biquad,
+    med_a: f32,
+    med_b: f32,
+    vdiff: f32,
+    cfade: f32,
+    csrc: f32,
+    nf: u64,
+    std_done: Option<&'static VideoStd>,
+    wide_ring: Box<[f32; RING]>,
+    lf_ring: Box<[f32; RING]>,
+    d_ring: Box<[f32; RING]>,
+}
+
+impl FilterHalf {
+    fn new(fs: f64, lp_luma: Biquad, lp_luma2: Biquad, lp_wide: Biquad, adaptive: bool) -> Self {
+        FilterHalf {
+            fs,
+            adaptive,
+            lp_sync: Biquad::lowpass(1.0e6, fs, Q_BUTTERWORTH),
+            lp_luma,
+            lp_luma2,
+            lp_wide,
+            bp_chroma: Biquad::default(),
+            lp_vert: Biquad::lowpass(1.0e6, fs, Q_BUTTERWORTH),
+            luma_notch: Biquad::default(),
+            luma_notch_w: Biquad::default(),
+            med_a: 0.0,
+            med_b: 0.0,
+            vdiff: 0.0,
+            cfade: 0.0,
+            csrc: 0.0,
+            nf: 0,
+            std_done: None,
+            wide_ring: ring(0.0),
+            lf_ring: ring(0.0),
+            d_ring: ring(0.0),
+        }
+    }
+
+    /// One discriminator sample (MHz) through the filters.
+    #[inline(always)]
+    pub(crate) fn sample(&mut self, d: f32, p: Published) -> Filtered {
+        if Some(p.std) != self.std_done {
+            // a new video standard (acquisition): the filters at its subcarrier
+            let fsc = subcarrier(p.std);
+            // the subcarrier out of the picture (also the B/W herringbone)
+            self.luma_notch
+                .set_coefficients(&Biquad::notch(fsc, self.fs, 1.5));
+            self.luma_notch_w
+                .set_coefficients(&Biquad::notch(fsc, self.fs, 1.5));
+            // comb: the colour band of the line difference
+            self.bp_chroma
+                .set_coefficients(&Biquad::bandpass(fsc, self.fs, 1.0));
+            self.std_done = Some(p.std);
+        }
+        let n = self.nf;
+        self.nf += 1;
+        // sync path: 1 MHz LP + 3-point median
+        let s = self.lp_sync.run(d);
+        let m = self
+            .med_a
+            .min(self.med_b)
+            .max(self.med_a.max(self.med_b).min(s));
+        self.med_b = self.med_a;
+        self.med_a = s;
+        let luma = if p.comb {
+            // NTSC colour flips phase from one line to the next. Half the difference with the same point one line
+            // earlier is colour plus vertical detail; band-passing it at the subcarrier leaves the colour, and the
+            // brightness is the wide signal minus that. No notch, so no ringing.
+            let w = self.lp_wide.run(d);
+            self.wide_ring[ri(n)] = w;
+            let mut wp = w;
+            let qpos = n as f64 - p.t;
+            if qpos > 1.0 {
+                let q0 = qpos as i64;
+                let fr = (qpos - q0 as f64) as f32;
+                let (a, b) = (self.wide_ring[ri_i(q0)], self.wide_ring[ri_i(q0 + 1)]);
+                wp = a + (b - a) * fr;
+            }
+            let mut l = w - self.bp_chroma.run(0.5 * (w - wp));
+            let lf = self.lp_vert.run(w);
+            self.lf_ring[ri(n)] = lf;
+            let ln = self.luma_notch_w.run(w);
+            self.cfade = 0.0;
+            self.d_ring[ri(n)] = d;
+            self.csrc = d;
+            if self.adaptive && qpos > 1.0 {
+                // how different the line before is, below the colour band, in sync depths; past ~0.25 fall back,
+                // fully by ~0.6
+                let q0 = qpos as i64;
+                let fr = (qpos - q0 as f64) as f32;
+                let (pa, pb) = (self.lf_ring[ri_i(q0)], self.lf_ring[ri_i(q0 + 1)]);
+                let dv = (lf - (pa + (pb - pa) * fr)).abs();
+                self.vdiff += (dv - self.vdiff) * 0.35;
+                let depth = p.depth.max(0.2);
+                self.cfade = ((self.vdiff / depth - 0.25) / 0.35).clamp(0.0, 1.0);
+                l += (ln - l) * self.cfade;
+                // and the colour combed too: keeps the colour, cancels brightness detail that continues down
+                let (da, db) = (self.d_ring[ri_i(q0)], self.d_ring[ri_i(q0 + 1)]);
+                self.csrc = 0.5 * (d - (da + (db - da) * fr));
+            }
+            l
+        } else {
+            let l = self.lp_luma.run(d);
+            let l = self.lp_luma2.run(l);
+            self.luma_notch.run(l)
+        };
+        // (cfade and csrc keep their last values in classic mode, as upstream's members do)
+        let cin = (if p.comb { self.csrc } else { d }) * (1.0 - self.cfade);
+        Filtered { m, luma, cin }
+    }
 }
 
 #[cfg(test)]
@@ -1412,6 +1504,71 @@ mod tests {
         assert!((remainder(7.0, 2.0 * PI) - (7.0 - 2.0 * PI)).abs() < 1e-12);
         assert!((remainder(-4.0, 2.0 * PI) - (-4.0 + 2.0 * PI)).abs() < 1e-12);
         assert_eq!(remainder(1.0, 2.0 * PI), 1.0);
+    }
+
+    #[test]
+    fn between_line_matches_reference() {
+        let (w, act) = (720usize, 240usize);
+        let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+        let f: Vec<u8> = (0..w * act * 4)
+            .map(|_| {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                // mostly smooth with some edges, so every slant gets picked
+                ((rng >> 56) as u8) & if rng & 3 == 0 { 0xff } else { 0x1f }
+            })
+            .collect();
+        for upper in [false, true] {
+            let (mut a, mut b) = (vec![0u8; w * act * 8], vec![0u8; w * act * 8]);
+            for r in 0..act {
+                assert_eq!(
+                    between_line(&mut a, &f, upper, w, act, r),
+                    between_line_ref(&mut b, &f, upper, w, act, r)
+                );
+            }
+            assert!(a == b, "upper {upper}");
+        }
+    }
+
+    /// The picture line between field rows (upper: r and r + 1; lower: r - 1 and r); returns the line.
+    fn between_line_ref(
+        out: &mut [u8],
+        f: &[u8],
+        upper: bool,
+        w: usize,
+        act: usize,
+        r: usize,
+    ) -> usize {
+        let rowb = w * 4;
+        let lum = |px: &[u8]| i32::from(px[0]) + 2 * i32::from(px[1]) + i32::from(px[2]);
+        let line = if upper { 2 * r + 1 } else { 2 * r };
+        let rp = if upper { r } else { r.saturating_sub(1) };
+        let rq = if upper { (r + 1).min(act - 1) } else { r };
+        let p = &f[rp * rowb..(rp + 1) * rowb];
+        let q = &f[rq * rowb..(rq + 1) * rowb];
+        let dst = &mut out[line * rowb..(line + 1) * rowb];
+        for x in 0..w as i32 {
+            let (mut best, mut bc) = (0i32, i32::MAX);
+            for d in -2..=2 {
+                let (xp, xq) = (x + d, x - d);
+                if xp < 0 || xp >= w as i32 || xq < 0 || xq >= w as i32 {
+                    continue;
+                }
+                let c = (lum(&p[xp as usize * 4..]) - lum(&q[xq as usize * 4..])).abs()
+                    + if d != 0 { 24 + 8 * d.abs() } else { 0 }; // prefer straight down
+                if c < bc {
+                    bc = c;
+                    best = d;
+                }
+            }
+            let a = &p[(x + best) as usize * 4..(x + best) as usize * 4 + 4];
+            let b = &q[(x - best) as usize * 4..(x - best) as usize * 4 + 4];
+            for k in 0..4 {
+                dst[x as usize * 4 + k] = ((u16::from(a[k]) + u16::from(b[k]) + 1) >> 1) as u8;
+            }
+        }
+        line
     }
 
     #[test]

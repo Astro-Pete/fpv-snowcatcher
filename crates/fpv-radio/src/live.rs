@@ -15,6 +15,7 @@ use fpv_dsp::Cf32;
 use fpv_dsp::decoder::{Decoder, DecoderOpts, DecoderStats, Frame, Lines};
 use fpv_dsp::frontend::{FrontEnd, FrontEndOpts};
 use fpv_dsp::spectrum::{Psd, find_humps};
+use fpv_dsp::two_core::TwoCore;
 use wsdr::{BANK_BYTES, BANK_SAMPLES, LaRingCfg, StreamCfg, la_i, la_q};
 
 use crate::scan::{self, ScanResult};
@@ -808,6 +809,18 @@ enum DecMsg {
 /// Discriminator blocks queued for the decoder (one per bank: ~0.2 ms each).
 const DEC_QUEUE: usize = 64;
 
+/// The decoder, on this thread alone or (`TwoCore`) with its track half on a second one.
+enum Dec {
+    One(Box<Decoder>),
+    Two(TwoCore),
+}
+
+/// Two-core decoding where there are cores to spare: with the radio, demodulation and the window, a computer
+/// needs at least four.
+fn two_core_decoding() -> bool {
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get) >= 4
+}
+
 fn decode_thread(
     shared: &Shared,
     cfg: &LiveConfig,
@@ -815,9 +828,17 @@ fn decode_thread(
     back: &Sender<(Vec<f32>, Vec<u8>)>,
     on_frame: &FrameCallback,
 ) {
-    let mut dec: Option<Decoder> = None;
+    let two = two_core_decoding();
+    log::info!(
+        "decoding on {} ({} cores)",
+        if two { "two threads" } else { "one thread" },
+        std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
+    );
+    let mut dec: Option<Dec> = None;
     let mut fs = 20e6;
-    let (mut busy, mut signal, mut t_report) = (Duration::ZERO, 0f64, Instant::now());
+    // busy time per stage: one thread, or the filter half (here) and the track half (the second thread)
+    let (mut busy, mut busy2, mut signal, mut t_report) =
+        (Duration::ZERO, Duration::ZERO, 0f64, Instant::now());
     while let Ok(m) = rx.recv() {
         match m {
             DecMsg::New(f) => {
@@ -827,21 +848,50 @@ fn decode_thread(
                 if let Some(cb) = cfg.on_lines.clone() {
                     d.set_line_sink(Some(Box::new(move |l: &Lines| cb(l))));
                 }
-                dec = Some(d);
+                // (the old decoder, two-core, finishes its blocks and stops its thread here)
+                dec = Some(if two {
+                    Dec::Two(d.two_core_with(|| realtime_thread(false)))
+                } else {
+                    Dec::One(Box::new(d))
+                });
+                (busy, busy2, signal) = (Duration::ZERO, Duration::ZERO, 0.0);
             }
             DecMsg::Data(disc, bad) => {
                 if let Some(d) = &mut dec {
-                    let t0 = Instant::now();
-                    d.decode(&disc, Some(bad.as_slice()).filter(|b| !b.is_empty()));
-                    busy += t0.elapsed();
+                    let marks = Some(bad.as_slice()).filter(|b| !b.is_empty());
+                    let stats = match d {
+                        Dec::One(d) => {
+                            let t0 = Instant::now();
+                            d.decode(&disc, marks);
+                            busy += t0.elapsed();
+                            d.stats()
+                        }
+                        Dec::Two(t) => {
+                            t.decode(&disc, marks);
+                            t.stats()
+                        }
+                    };
                     signal += disc.len() as f64 / fs;
                     let mut s = shared.status.lock().unwrap();
-                    s.decoder = d.stats();
+                    s.decoder = stats;
                     s.std_name = s.decoder.std_name;
                     if t_report.elapsed() >= Duration::from_secs(1) {
-                        s.decode_load = (busy.as_secs_f64() / signal.max(1e-9)) as f32;
+                        let load = |b: Duration| (b.as_secs_f64() / signal.max(1e-9)) as f32;
+                        s.decode_load = match d {
+                            Dec::One(_) => load(busy),
+                            Dec::Two(t) => {
+                                // the busier half sets the pace
+                                let (f, k) = t.busy();
+                                let l = load(f - busy).max(load(k - busy2));
+                                (busy, busy2) = (f, k);
+                                l
+                            }
+                        };
+                        if matches!(d, Dec::One(_)) {
+                            busy = Duration::ZERO;
+                        }
                         s.dsp_load = s.demod_load.max(s.decode_load);
-                        (busy, signal, t_report) = (Duration::ZERO, 0.0, Instant::now());
+                        (signal, t_report) = (0.0, Instant::now());
                     }
                 }
                 let _ = back.try_send((disc, bad));
@@ -910,7 +960,10 @@ fn demod_loop(
                 // the previous picture's rows there instead of drawing a few flat lines.
                 let lost = last_seq.map_or(0, |l| seq.wrapping_sub(l).wrapping_sub(1));
                 last_seq = Some(seq);
+                // ... but not while the DSP is behind (banks waiting in its queue): stood-in banks are as much work
+                // as real ones, so it would never catch up; the decoder re-phases over the gap instead
                 if (1..=MAX_FILL_BANKS).contains(&lost)
+                    && rx.len() < QUEUE_BANKS / 4
                     && let Some(fe) = &mut fe
                 {
                     for _ in 0..lost {
@@ -921,6 +974,7 @@ fn demod_loop(
                         }
                     }
                     shared.status.lock().unwrap().filled += u64::from(lost);
+                    n_banks += u64::from(lost); // (demodulated too: they count in its load)
                 }
                 for (s, w) in iq.iter_mut().zip(b.as_chunks::<8>().0) {
                     let w = u64::from_le_bytes(*w);

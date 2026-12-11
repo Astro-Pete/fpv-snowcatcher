@@ -82,6 +82,10 @@ Want to check your adapter first? The [kepyur web app](https://gilankpam.github.
    While it has WinUSB the adapter no longer works as Wi-Fi on that PC (undo it in Device Manager).
 3. Plug the adapter into a **USB 3** port, power the drone and double-click `fpv-snowcatcher.exe`. If SmartScreen
    warns about an unrecognised app: **More info**, then **Run anyway**.
+4. **The first time on each port,** the app switches the adapter to USB 3. Windows sees that as a new device and
+   gives it the Wi-Fi driver again, and the app says so. Leave the adapter plugged in, run Zadig again (WinUSB), and
+   start the app again. Windows remembers this for that port. If Windows keeps putting the Wi-Fi driver back, see
+   the user guide, section 4.3 (turn off automatic driver downloads and remove the Realtek driver package).
 
 ### macOS: ready-made download
 
