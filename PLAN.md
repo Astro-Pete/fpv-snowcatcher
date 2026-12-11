@@ -225,7 +225,6 @@ recording causes no measurable increase in live latency.
   click to tune. Auto tune (A): only a strong (>= 15 dB) continuous signal, like a quad near the receiver.
   `fpv-snowcatcher scan` from the command line. Still to do: a spectrum/waterfall view.
 - Two adapters at once (more diversity or two pilots), following PlayRX.
-- Analog audio subcarrier (6.5 MHz) into the DVR. Not in upstream; new work.
 - HDZero digital decoding (upstream has it; would need its own port).
 
 ### Phase 6: Open-source release

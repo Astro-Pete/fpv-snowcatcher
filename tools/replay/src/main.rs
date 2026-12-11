@@ -231,10 +231,11 @@ fn decode(
                 "low" => fpv_dvr::Quality::Low,
                 _ => anyhow::bail!("quality: high, medium or low"),
             };
-            Some(Arc::new(Mutex::new(
-                fpv_dvr::Recorder::start(dir, &format!("replay-{}", q.name()), q)
-                    .map_err(|e| anyhow::anyhow!(e))?,
-            )))
+            let mut r = fpv_dvr::Recorder::new(q, std::time::Duration::ZERO)
+                .map_err(|e| anyhow::anyhow!(e))?;
+            r.start(dir, &format!("replay-{}", q.name()))
+                .map_err(|e| anyhow::anyhow!(e))?;
+            Some(Arc::new(Mutex::new(r)))
         }
         None => None,
     };
@@ -457,7 +458,7 @@ fn decode(
     );
     drop(fe);
     if let Some(r) = recorder {
-        let r = Arc::try_unwrap(r)
+        let mut r = Arc::try_unwrap(r)
             .ok()
             .expect("recorder still shared")
             .into_inner()

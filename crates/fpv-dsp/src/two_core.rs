@@ -23,6 +23,8 @@ struct Block {
     bad: Vec<u8>,
     /// The track half's values after it tracked this block.
     publ: Published,
+    /// New live switches for the track half, applied before this block (`TwoCore::set_live_opts`).
+    opts: Option<(bool, bool, bool, bool)>,
 }
 
 #[derive(Default)]
@@ -41,6 +43,8 @@ pub struct TwoCore {
     k: usize,
     first: Published,
     filter_busy: Duration,
+    /// Switches to send with the next block.
+    pending: Option<(bool, bool, bool, bool)>,
 }
 
 impl Decoder {
@@ -68,6 +72,9 @@ impl Decoder {
                 on_start();
                 let mut dec = self;
                 while let Ok(mut b) = rx.recv() {
+                    if let Some((r, a, s, c)) = b.opts.take() {
+                        dec.set_live_opts(r, a, s, c);
+                    }
                     let t0 = Instant::now();
                     if b.bad.is_empty() {
                         for &y in &b.y {
@@ -99,11 +106,24 @@ impl Decoder {
             k: 0,
             first,
             filter_busy: Duration::ZERO,
+            pending: None,
         }
     }
 }
 
 impl TwoCore {
+    /// As `Decoder::set_live_opts`: the filter half's switch now, the track half's with the next block.
+    pub fn set_live_opts(
+        &mut self,
+        repair: bool,
+        adaptive_comb: bool,
+        smooth_lines: bool,
+        colour: bool,
+    ) {
+        self.filt.adaptive = adaptive_comb;
+        self.pending = Some((repair, adaptive_comb, smooth_lines, colour));
+    }
+
     /// Discriminator output (MHz) -> pictures, as `Decoder::decode`.
     pub fn decode(&mut self, d: &[f32], bad: Option<&[u8]>) {
         if d.is_empty() {
@@ -116,6 +136,7 @@ impl TwoCore {
                     y: Vec::new(),
                     bad: Vec::new(),
                     publ: self.first,
+                    opts: None,
                 },
                 self.first,
             )
@@ -136,6 +157,7 @@ impl TwoCore {
             b.bad.extend_from_slice(&bd[..d.len().min(bd.len())]);
             b.bad.resize(d.len(), 0);
         }
+        b.opts = self.pending.take();
         self.filter_busy += t0.elapsed();
         if let Some(tx) = &self.tx
             && tx.send(b).is_ok()

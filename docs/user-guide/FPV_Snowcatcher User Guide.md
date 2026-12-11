@@ -2,8 +2,10 @@
 File: FPV_Snowcatcher User Guide.md
 Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_user_guide_pdf.py builds it)
 Created: 2026-12-11 15:20 (UTC)
-Last modified: 2026-12-11 16:50 (UTC)
+Last modified: 2026-12-11 19:40 (UTC)
 Change log:
+  2026-12-11 19:40 - Version 0.2: picture adjustments and black and white, screenshots, the settings panel (7.5),
+                     auto-record and pre-record (10.4, 10.5), keep awake; keys and settings file updated
   2026-12-11 16:50 - Section 5.1: the ready-made Mac download (universal app) and the Open Anyway step; 5.x renumbered
   2026-12-11 16:25 - Screenshots of the scan grid (9.1) and the auto tune message (9.2)
   2026-12-11 16:10 - Section 4.1: the ready-made Windows download from GitHub Releases; later 4.x sections renumbered
@@ -14,7 +16,7 @@ Change log:
 
 # FPV_Snowcatcher — User Guide
 
-Version: 0.1
+Version: 0.2
 
 ---
 
@@ -287,9 +289,11 @@ The **status overlay** (top left) shows how the reception is going:
 | R8 5917 MHz, chip 5910 MHz (carrier +6.78 MHz), gain 30 dB | The channel; where the adapter is tuned (just beside the channel, as the chip needs); where the drone's signal was found; the receiver's gain |
 | NTSC lock 96%, colour on, 60 fps, line age 0.2 ms | The video standard found; the share of picture lines locked (about 96% is a perfect signal); colour; pictures a second; how fresh the newest line is |
 | signal -7.4 dBFS, drops 0 (queue 0), restarts 0 | Signal strength (about -45 is nothing at all, above -40 is a usable picture); data dropped inside the app; stream restarts |
-| R record, S scan ... | The keys (section 7.3) |
+| R record, P screenshot ... | The keys (section 7.3) |
 
-The **control bar** (bottom) has the Record button, the recording quality, the recording folder with its free space, Scan, Auto tune and the channel with its arrows.
+The **control bar** (bottom) has the Record button, the recording quality, the screenshot button (📷), the recording folder with its free space, Scan, Auto tune, the channel with its arrows, and **⚙ Settings** (section 7.5).
+
+While there is a picture, and for a minute after it goes, the app keeps the display and the computer from going to sleep, so the screen never blanks mid-flight. It also stays awake while recording.
 
 ### 7.2 Hiding the Overlay and Full Screen
 
@@ -309,9 +313,12 @@ Press **F** (or F11) for full screen, and **Esc** or F to leave it. On a TV:
 | Key | Action |
 |---|---|
 | R | Start or stop recording |
+| P | Save a screenshot (section 7.6) |
+| C | Black and white on or off |
+| O | Open or close the settings (section 7.5) |
 | S | Scan all channels (section 9) |
 | A | Auto tune to a strong signal (section 9) |
-| F or F11 | Full screen on or off (Esc leaves it) |
+| F or F11 | Full screen on or off (Esc leaves it, or closes an open panel) |
 | H | Hide or show the overlay and control bar |
 | Up / Down | Next or previous channel in the band |
 | Left / Right | Previous or next band |
@@ -327,6 +334,27 @@ When the picture is not live it dims behind a large message, so a stalled pictur
 | NO SIGNAL | Nothing on this channel: check the drone is powered and on this channel, or press S |
 | RESTARTING | The app is restarting the adapter's stream after a fault; it normally returns within a second |
 | NOT RECEIVING | The adapter could not be used: the reason is shown under it (sections 6 and 14) |
+
+### 7.5 Settings
+
+Click **⚙ Settings** in the control bar, or press **O**. Changes take effect at once and are remembered for next time.
+
+| Setting | What it does |
+|---|---|
+| Brightness, Contrast, Saturation | Adjust the picture. They also apply to recordings and screenshots, so what you see is what you save. **Reset** puts them back |
+| Black and white (C) | Drops the colour. On a weak signal the colour turns to coloured noise first, and the black-and-white picture stays calmer |
+| Smooth scaling | On: the picture is smoothed as it is enlarged to the window. Off: sharp, blocky pixels |
+| Sparkle repair | Patches over the white and black specks a weak signal gives. On by default |
+| Adaptive comb | Cleaner OSD text and horizons, for a little more processor time. Off by default |
+| Smooth lines | Fills in the lines between each field along edges, so slopes don't look stepped. On by default |
+| Gain | The receiver's gain, 0–48 dB (30 by default). Lower it if a quad very close by gives a torn or noisy picture; raise it for more range. The picture returns about a tenth of a second after a change |
+| Auto-record | Section 10.4 |
+| Pre-record | Section 10.5 |
+| Screenshots | PNG (exact) or JPG (smaller) |
+
+### 7.6 Screenshots
+
+Press **P** or click **📷** to save the picture as it is shown, with your picture adjustments, into the recording folder. Screenshots are named like recordings, for example `FPV_2026-12-11_14-11-05_R8.png`, and are saved at the 4:3 shape the camera sends: 640 × 480 for NTSC, 768 × 576 for PAL.
 
 ---
 
@@ -404,6 +432,20 @@ Recordings are H.264 MP4 files at the drone's own picture rate (59.94 a second f
 - If the disk fills up or is unplugged, recording stops cleanly and the app says why.
 - The folder and quality are remembered for next time.
 
+### 10.4 Auto-Record
+
+With **Auto-record** ticked in the settings, recording starts by itself once there has been a steady picture for a second, and stops five seconds after the picture goes, like goggles with a DVR. While it is on, the top right shows **REC AUTO**.
+
+- Switching the drone on records the flight with nothing to press.
+- If you stop an auto recording with R, the app doesn't start another until the picture has gone and come back, so you can stop it for good while the drone stays powered.
+- You can still start and stop recordings with R as usual.
+
+### 10.5 Pre-Record
+
+**Pre-record** (Off, 5, 10 or 30 seconds) keeps the last few seconds of picture in memory, so a recording starts from before you pressed R: press it straight after a crash or a good moment and it is still caught. With auto-record, it also keeps the second or so before the picture locked.
+
+The encoder then runs all the time, which costs some processor time even while not recording, so it is off by default. On a slower PC, leave it off if the picture stutters with it on. Pre-record and quality can only be changed while not recording.
+
 ---
 
 ## 11. When the Signal Drops
@@ -453,7 +495,7 @@ The Windows folder also has double-click versions of some tests: `bench-windows.
 
 | | Mac | Windows |
 |---|---|---|
-| Settings (folder, quality, channel) | `~/Library/Application Support/FPV_Snowcatcher/settings.json` | `%APPDATA%\FPV_Snowcatcher\config\settings.json` |
+| Settings (folder, quality, channel, picture, decoding, gain, auto-record, pre-record) | `~/Library/Application Support/FPV_Snowcatcher/settings.json` | `%APPDATA%\FPV_Snowcatcher\config\settings.json` |
 | Log file | `~/Library/Application Support/FPV_Snowcatcher/fpv-snowcatcher.log` | `fpv-snowcatcher.log` next to the exe |
 | Driver fix log | | `fix-windows-driver.log` next to the exe |
 | Recordings | Movies/FPV DVR, or the folder you chose | Videos\FPV DVR, or the folder you chose |
@@ -505,7 +547,15 @@ FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects a
 
 ## 16. Change History
 
-### 16.1 Version 0.1
+### 16.1 Version 0.2
+
+- Picture adjustments (brightness, contrast, saturation) and black and white (C), applied to the window, recordings and screenshots alike.
+- Screenshots as PNG or JPG (P).
+- A settings panel (O): the picture, smooth or sharp scaling, the decoding switches and the gain, all changed while the picture runs and remembered.
+- Auto-record and a pre-record buffer of up to 30 seconds.
+- The display and the computer stay awake while there is a picture.
+
+### 16.2 Version 0.1
 
 - First release: live view with line-by-line display, PAL and NTSC, colour.
 - DVR recording to H.264 MP4 at three qualities, to any folder or drive.

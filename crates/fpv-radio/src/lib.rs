@@ -10,5 +10,5 @@
 pub mod live;
 pub mod scan;
 
-pub use live::{Live, LiveConfig, LiveStatus, RadioState};
+pub use live::{DecodeOpts, Live, LiveConfig, LiveStatus, RadioState};
 pub use scan::{ChannelLevel, ScanResult};

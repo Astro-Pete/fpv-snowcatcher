@@ -1,4 +1,5 @@
-//! Settings kept between runs: the recording folder, the recording quality and the last channel.
+//! Settings kept between runs: the recording folder and quality, the last channel, the picture adjustments, the
+//! decoding switches, the gain, auto-record and the pre-record buffer, and the screenshot format.
 //!
 //! Stored as JSON in the platform's config folder (macOS: `~/Library/Application Support/FPV_Snowcatcher`,
 //! Windows: `%APPDATA%\FPV_Snowcatcher\config`).
@@ -8,6 +9,24 @@ use std::path::PathBuf;
 use fpv_dvr::Quality;
 use serde::{Deserialize, Serialize};
 
+use crate::picture::Adjust;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ShotFormat {
+    #[default]
+    Png,
+    Jpg,
+}
+
+impl ShotFormat {
+    pub fn ext(self) -> &'static str {
+        match self {
+            ShotFormat::Png => "png",
+            ShotFormat::Jpg => "jpg",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -16,6 +35,20 @@ pub struct Settings {
     pub quality: Quality,
     /// The channel last tuned to (e.g. "R8").
     pub channel: String,
+    pub picture: Adjust,
+    /// Smooth (bilinear) scaling of the picture to the window; off: sharp pixels.
+    pub smooth_scaling: bool,
+    /// Decoding switches (see `fpv_radio::DecodeOpts`).
+    pub sparkle_repair: bool,
+    pub adaptive_comb: bool,
+    pub smooth_lines: bool,
+    /// The receiver's fixed gain, dB.
+    pub gain_db: u32,
+    /// Start recording when a picture appears, stop a few seconds after it goes.
+    pub auto_record: bool,
+    /// Seconds of picture before the record button kept in the recording (0: off).
+    pub preroll_secs: u32,
+    pub shot_format: ShotFormat,
 }
 
 impl Default for Settings {
@@ -24,6 +57,15 @@ impl Default for Settings {
             record_dir: default_record_dir(),
             quality: Quality::High,
             channel: "R8".into(),
+            picture: Adjust::default(),
+            smooth_scaling: true,
+            sparkle_repair: true,
+            adaptive_comb: false,
+            smooth_lines: true,
+            gain_db: 30,
+            auto_record: false,
+            preroll_secs: 0,
+            shot_format: ShotFormat::Png,
         }
     }
 }

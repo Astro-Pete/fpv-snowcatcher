@@ -10,7 +10,9 @@ use clap::{Parser, Subcommand};
 use fpv_dsp::channels::{Band, Channel};
 use rtl8822b::adapters::LinkSpeed;
 
+mod awake;
 mod live;
+mod picture;
 mod record;
 mod settings;
 
@@ -107,9 +109,9 @@ enum Command {
     Live {
         /// Channel to watch, e.g. R8 (default: the channel used last time).
         channel: Option<String>,
-        /// Fixed gain in dB.
-        #[arg(long, default_value_t = 30)]
-        gain_db: u32,
+        /// Fixed gain in dB (default: as set in the app, 30 at first).
+        #[arg(long)]
+        gain_db: Option<u32>,
         /// Start in full screen.
         #[arg(long)]
         fullscreen: bool,
@@ -212,7 +214,7 @@ fn run() -> Result<()> {
     init_log();
     let command = Cli::parse().command.unwrap_or(Command::Live {
         channel: None,
-        gain_db: 30,
+        gain_db: None,
         fullscreen: false,
         no_vsync: false,
         seconds: None,

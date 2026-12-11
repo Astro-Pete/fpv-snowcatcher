@@ -21,7 +21,7 @@ you fly with goggles.
 It is a Rust port of [fpvDROID](https://github.com/Auburn/fpvDROID), which does the same on an Android phone, and of
 the projects it builds on (see [Credits](#credits)).
 
-📖 **[User Guide (PDF)](docs/user-guide/FPV_Snowcatcher%20V0.1%20User%20Guide.pdf)**: installing, the
+📖 **[User Guide (PDF)](docs/user-guide/FPV_Snowcatcher%20V0.2%20User%20Guide.pdf)**: installing, the
 WinUSB driver, USB 3, every feature and troubleshooting.
 
 ## Features
@@ -29,7 +29,11 @@ WinUSB driver, USB 3, every feature and troubleshooting.
 - **Live view**: colour PAL and NTSC at the drone's full 50 or 60 fields a second, drawn line by line as they
   arrive, full screen on any display.
 - **DVR**: H.264 MP4 recording at High (8 Mb/s), Medium or Low quality, to any folder, external drive or SD card.
-  Crash-safe, split before 4 GB for FAT32 cards, and it never slows the live picture.
+  Crash-safe, split before 4 GB for FAT32 cards, and it never slows the live picture. **Auto-record** starts and
+  stops with the picture, and a **pre-record** buffer of up to 30 s catches the moments before you pressed record.
+- **Picture controls**: brightness, contrast, saturation, black and white, and smooth or sharp scaling; the decoding
+  switches and the gain change while the picture runs. **Screenshots** as PNG or JPG.
+- **Keeps the screen awake** while there is a picture.
 - **Scan**: all 48 channels (Raceband, Fatshark, Boscam A/B/E, Lowband) in about 1.5 s, shown as a grid; Wi-Fi
   networks on the same frequencies are recognised and marked.
 - **Auto tune**: jumps to the strongest continuous signal, such as a quad close by.
@@ -138,6 +142,9 @@ port** (blue or marked SS; on a desktop, a rear port; no hub or extension lead),
 | Key | Action |
 |---|---|
 | R | Start or stop recording |
+| P | Screenshot |
+| C | Black and white on or off |
+| O | Settings |
 | S | Scan all channels |
 | A | Auto tune |
 | F / F11 | Full screen (Esc leaves it) |
@@ -147,7 +154,7 @@ port** (blue or marked SS; on a desktop, a rear port; no hub or extension lead),
 | Q | Quit |
 
 Recordings go to **Movies/FPV DVR** (Mac) or **Videos\FPV DVR** (Windows) unless you choose another folder. The
-[User Guide](docs/user-guide/FPV_Snowcatcher%20V0.1%20User%20Guide.pdf) covers everything else.
+[User Guide](docs/user-guide/FPV_Snowcatcher%20V0.2%20User%20Guide.pdf) covers everything else.
 
 > Fly safely: follow your local rules for flying by video. In the UK, FPV flying generally needs a competent
 > observer next to you.

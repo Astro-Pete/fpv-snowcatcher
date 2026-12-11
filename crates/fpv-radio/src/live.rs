@@ -68,6 +68,32 @@ pub struct LiveConfig {
     pub on_lines: Option<LinesCallback>,
 }
 
+/// The decoder's switches that can change while it runs (`Live::set_decode_opts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodeOpts {
+    /// Sparkle repair: FM clicks patched over.
+    pub repair: bool,
+    /// Adaptive comb: cleaner OSD text and horizons.
+    pub adaptive_comb: bool,
+    /// Smooth lines: the lines between each field's interpolated along edges.
+    pub smooth_lines: bool,
+}
+
+impl DecodeOpts {
+    fn of(o: &DecoderOpts) -> Self {
+        DecodeOpts {
+            repair: o.repair,
+            adaptive_comb: o.adaptive_comb,
+            smooth_lines: o.smooth_lines,
+        }
+    }
+}
+
+/// The chip's initial gain index for a gain in dB (IGI = 0x50 - dB / 0.95).
+fn igi_for(gain_db: u32) -> u8 {
+    (0x50 - (gain_db as i32 * 100 + 47) / 95).clamp(0x1c, 0x50) as u8
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum RadioState {
     /// Looking for the adapter, or bringing it up.
@@ -164,6 +190,13 @@ struct Shared {
     retune: AtomicU32,
     /// 0: none, 1: scan the band, 2: scan and tune to the strongest channel.
     scan: AtomicU8,
+    /// 0: none, else a new gain in dB + 1.
+    gain: AtomicU32,
+    /// The decoder's switches, and a count of changes the decode thread compares with what it applied.
+    opts: Mutex<DecodeOpts>,
+    opts_ver: AtomicU32,
+    /// Sparkle repair's click marks (made by the demodulator).
+    repair: AtomicBool,
     status: Mutex<LiveStatus>,
 }
 
@@ -179,6 +212,10 @@ impl Live {
             stop: AtomicBool::new(false),
             retune: AtomicU32::new(0),
             scan: AtomicU8::new(0),
+            gain: AtomicU32::new(0),
+            opts: Mutex::new(DecodeOpts::of(&cfg.decoder)),
+            opts_ver: AtomicU32::new(0),
+            repair: AtomicBool::new(cfg.decoder.repair),
             status: Mutex::new(LiveStatus::new(cfg.tx_mhz)),
         });
         let (tx, rx) = bounded::<Msg>(QUEUE_BANKS);
@@ -225,6 +262,18 @@ impl Live {
         self.shared
             .scan
             .store(if auto { 2 } else { 1 }, Ordering::Relaxed);
+    }
+
+    /// A new fixed gain (the stream restarts with it: a picture again in ~0.1 s).
+    pub fn set_gain(&self, gain_db: u32) {
+        self.shared.gain.store(gain_db + 1, Ordering::Relaxed);
+    }
+
+    /// The decoder's switches, applied from the next block on.
+    pub fn set_decode_opts(&self, o: DecodeOpts) {
+        *self.shared.opts.lock().unwrap() = o;
+        self.shared.repair.store(o.repair, Ordering::Relaxed);
+        self.shared.opts_ver.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn stop(&mut self) {
@@ -434,8 +483,8 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
             return;
         }
     };
-    let igi = (0x50 - (cfg.gain_db as i32 * 100 + 47) / 95).clamp(0x1c, 0x50) as u8;
-    let scfg = StreamCfg {
+    let igi = igi_for(cfg.gain_db);
+    let mut scfg = StreamCfg {
         la: LaRingCfg {
             rate_sel: 1,
             dma_type: wsdr::la::DMA_BOTH_PATHS,
@@ -529,6 +578,7 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
                     if shared.stop.load(Ordering::Relaxed)
                         || shared.retune.load(Ordering::Relaxed) != 0
                         || shared.scan.load(Ordering::Relaxed) != 0
+                        || shared.gain.load(Ordering::Relaxed) != 0
                     {
                         return false;
                     }
@@ -609,6 +659,13 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
                     RadioState::Restarting("no signal: bringing the adapter up again".into()),
                 );
                 break;
+            }
+            let g = shared.gain.swap(0, Ordering::Relaxed);
+            if g != 0 {
+                // the stream applies the gain as it starts (LaRingCfg::igi)
+                scfg.la.igi = Some(igi_for(g - 1));
+                log::info!("gain {} dB (IGI 0x{:02x})", g - 1, igi_for(g - 1));
+                continue;
             }
             let mode = shared.scan.swap(0, Ordering::Relaxed);
             if mode != 0 {
@@ -836,6 +893,9 @@ fn decode_thread(
     );
     let mut dec: Option<Dec> = None;
     let mut fs = 20e6;
+    // the decoder's options, with the switches as last set (Live::set_decode_opts)
+    let mut opts = cfg.decoder;
+    let mut opts_ver = 0u32;
     // busy time per stage: one thread, or the filter half (here) and the track half (the second thread)
     let (mut busy, mut busy2, mut signal, mut t_report) =
         (Duration::ZERO, Duration::ZERO, 0f64, Instant::now());
@@ -844,7 +904,7 @@ fn decode_thread(
             DecMsg::New(f) => {
                 fs = f;
                 let cb = on_frame.clone();
-                let mut d = Decoder::new(f, Some(Box::new(move |fr: &Frame| cb(fr))), cfg.decoder);
+                let mut d = Decoder::new(f, Some(Box::new(move |fr: &Frame| cb(fr))), opts);
                 if let Some(cb) = cfg.on_lines.clone() {
                     d.set_line_sink(Some(Box::new(move |l: &Lines| cb(l))));
                 }
@@ -857,6 +917,28 @@ fn decode_thread(
                 (busy, busy2, signal) = (Duration::ZERO, Duration::ZERO, 0.0);
             }
             DecMsg::Data(disc, bad) => {
+                let v = shared.opts_ver.load(Ordering::Relaxed);
+                if v != opts_ver {
+                    opts_ver = v;
+                    let o = *shared.opts.lock().unwrap();
+                    (opts.repair, opts.adaptive_comb, opts.smooth_lines) =
+                        (o.repair, o.adaptive_comb, o.smooth_lines);
+                    log::info!(
+                        "decoding: sparkle repair {}, adaptive comb {}, smooth lines {}",
+                        o.repair,
+                        o.adaptive_comb,
+                        o.smooth_lines
+                    );
+                    match &mut dec {
+                        Some(Dec::One(d)) => {
+                            d.set_live_opts(o.repair, o.adaptive_comb, o.smooth_lines, opts.colour)
+                        }
+                        Some(Dec::Two(t)) => {
+                            t.set_live_opts(o.repair, o.adaptive_comb, o.smooth_lines, opts.colour)
+                        }
+                        None => {}
+                    }
+                }
                 if let Some(d) = &mut dec {
                     let marks = Some(bad.as_slice()).filter(|b| !b.is_empty());
                     let stats = match d {
@@ -908,11 +990,12 @@ fn demod_loop(
     dec_tx: &Sender<DecMsg>,
     back: &Receiver<(Vec<f32>, Vec<u8>)>,
 ) {
-    let repair = cfg.decoder.repair;
     // demodulate one block and hand it to the decoder (blocks when the decoder is behind: the bank queue in
     // front of this thread then drops, never the radio)
     let send = |fe: &mut FrontEnd, xs: &[Cf32]| -> bool {
         let (mut disc, mut bad) = back.try_recv().unwrap_or_default();
+        bad.clear();
+        let repair = shared.repair.load(Ordering::Relaxed);
         fe.demod(xs, &mut disc, repair.then_some(&mut bad));
         dec_tx.send(DecMsg::Data(disc, bad)).is_ok()
     };

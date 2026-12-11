@@ -19,7 +19,15 @@ Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core
 2. Open it once. The app isn't notarized by Apple (it's free software without an Apple developer account), so macOS blocks it the first time: click **Done**, then go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. Only needed once.
 3. Plug the adapter into a USB 3 or USB-C port and power the drone. If macOS asks to allow the accessory to connect, click **Allow**.
 
-### New in 0.1.1
+### New in 0.2.0
+
+- **Settings panel** (⚙ or O): brightness, contrast, saturation, black and white (C), smooth or sharp scaling, sparkle repair, adaptive comb, smooth lines and the gain, all changed while the picture runs and remembered.
+- **Screenshots** (📷 or P) as PNG or JPG, at 4:3, into the recording folder.
+- **Auto-record**: starts when a steady picture appears and stops 5 s after it goes.
+- **Pre-record**: keeps the last 5, 10 or 30 s, so a recording starts from before you pressed R.
+- **Keeps the display awake** while there is a picture.
+
+### In 0.1.1
 
 - **Faster decoding, for slower PCs:** the decoder now runs on two threads (as PlayRX's two-core decoding), beside the demodulator on a third, and its filters are quicker. The speed test went from 3.0x to 5.6x real time on an M-series Mac and from 1.14x to 2.13x on an older 4-core Intel i7, which now shows a smooth picture with lower delay. The speed test now times the whole live workload.
 - **No console window on Windows.** A start-up error shows in a message box; the log is `fpv-snowcatcher.log` next to the app.
