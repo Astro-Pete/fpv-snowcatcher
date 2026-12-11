@@ -139,11 +139,38 @@ Windows normally gives the adapter its Wi-Fi driver. FPV_Snowcatcher needs the g
 
 Windows remembers this for that USB port. Using a different port needs the same two steps once more.
 
-**If Windows keeps putting the Wi-Fi driver back.** On some PCs Windows Update has installed a newer Realtek driver for the adapter. Windows then picks that driver again each time the adapter restarts, and the app restarts it every time it opens it.
+**If Windows keeps putting the Wi-Fi driver back.** On some PCs Windows Update has installed a newer Realtek driver for the adapter. Windows then picks that driver again each time the adapter restarts, and the app restarts it every time it opens it. The app then keeps saying Windows is using its Wi-Fi driver, however often Zadig is run.
 
-**The easy way:** double-click **fix-windows-driver.cmd** in the app's folder. It shows the adapter's driver and the driver packages for it, explains what it will change and asks first. Windows then asks for administrator rights. It does the three steps below, and puts the adapter back on the WinUSB driver Zadig or PlayRX installed. Running `fix-windows-driver.cmd -Check` only shows the drivers, and `-Restore` lets Windows Update download drivers again.
+#### The Driver Fix Script
 
-**By hand:**
+The app's folder has **fix-windows-driver.cmd** for this. It needs the WinUSB driver to have been installed once, with Zadig or PlayRX, so there is one to go back to.
+
+1. Plug the adapter in and close FPV_Snowcatcher.
+2. Double-click **fix-windows-driver.cmd**. Windows asks for administrator rights: click **Yes**. A blue PowerShell window opens.
+3. It lists what it found:
+   - **The adapter:** each entry Windows has for it (one per USB port, USB 2 and USB 3 separately), with its driver. **WinUSB: OK** is what the app needs.
+   - **Driver packages:** the driver files on the PC that name the adapter. A **WinUSB (Zadig / PlayRX)** package is the one to keep; a **Wi-Fi driver** package is the one taking over.
+4. It says what it will change, and asks **Go ahead? (y/n)**. Type **y** and press Enter. Anything else changes nothing.
+5. It then:
+   - **Stops Windows Update downloading drivers,** so the Realtek driver can't come back. This applies to every device on the PC: new drivers then come only from installing them yourself.
+   - **Removes the Wi-Fi driver packages** that name the adapter's USB ID. Driver packages for other devices, such as the PC's own Wi-Fi card, are left alone.
+   - **Puts the adapter back on WinUSB.**
+6. It shows the adapter's driver again. **Done: the adapter is on WinUSB** means it worked: start FPV_Snowcatcher. If it says **Still not on WinUSB**, run Zadig once with the adapter plugged in; with the Wi-Fi driver gone, Windows now keeps WinUSB.
+
+Each run writes **fix-windows-driver.log** next to the script, which is useful to send with a question.
+
+| Run it as | What it does |
+|---|---|
+| `fix-windows-driver.cmd` | The fix, as above (asks first) |
+| `fix-windows-driver.cmd -Check` | Only lists the adapter's drivers and the driver packages; changes nothing |
+| `fix-windows-driver.cmd -Restore` | Lets Windows Update download drivers again. The Realtek driver may then come back; running the fix again removes it |
+| `fix-windows-driver.cmd -Yes` | The fix without asking first |
+
+The script is also in the source code, in `packaging\windows\`, and building from source copies it next to the exe.
+
+#### By Hand
+
+The same three steps without the script:
 
 1. **Stop Windows downloading drivers:** Control Panel > System > **Advanced system settings** > Hardware > **Device Installation Settings** > **No**. This applies to every device on the PC: new drivers then come only from installing them yourself.
 2. **Remove the Realtek driver package.** In a command prompt opened with **Run as administrator**, run `pnputil /enum-drivers`. Find the entry whose provider is **Realtek** and whose class is **Net** (the adapter's Wi-Fi driver), note its published name (`oemNN.inf`), and run `pnputil /delete-driver oemNN.inf /uninstall /force`. Leave any Realtek entry that belongs to another device, such as the PC's own Wi-Fi card.
@@ -416,7 +443,7 @@ The program has a few extra commands for checking and testing. Run them in Termi
 | `record MHZ NAME` | Records the raw radio signal (for developers: about 160 MB a second) |
 | `engine-test`, `d3d-test` | Developer tests of the USB stream with and without drawing |
 
-The Windows folder also has double-click versions of some tests: `bench-windows.cmd`, `usb-test-windows.cmd`, `engine-test-windows.cmd` and `window-test-windows.cmd`.
+The Windows folder also has double-click versions of some tests: `bench-windows.cmd`, `usb-test-windows.cmd`, `engine-test-windows.cmd` and `window-test-windows.cmd`. Next to the exe, `fix-windows-driver.cmd` keeps the adapter on WinUSB when Windows keeps putting its Wi-Fi driver back (section 4.3).
 
 ---
 
@@ -428,6 +455,7 @@ The Windows folder also has double-click versions of some tests: `bench-windows.
 |---|---|---|
 | Settings (folder, quality, channel) | `~/Library/Application Support/FPV_Snowcatcher/settings.json` | `%APPDATA%\FPV_Snowcatcher\config\settings.json` |
 | Log file | `~/Library/Application Support/FPV_Snowcatcher/fpv-snowcatcher.log` | `fpv-snowcatcher.log` next to the exe |
+| Driver fix log | | `fix-windows-driver.log` next to the exe |
 | Recordings | Movies/FPV DVR, or the folder you chose | Videos\FPV DVR, or the folder you chose |
 
 The log starts afresh each time the app runs, so copy it before starting the app again if you want to keep it. It records the USB link, the signal, every stream fault and what the app did about it.
@@ -439,7 +467,8 @@ The log starts afresh each time the app runs, so copy it before starting the app
 | No adapter found | Section 6.1: close other programs using it, unplug for five seconds, replug into USB 3 |
 | Adapter on USB 2 | Section 6.2: a different USB 3 port, no hub or extension lead |
 | "Windows is using its Wi-Fi driver for the adapter" | Install the WinUSB driver (section 4.3) |
-| "The adapter switched to USB 3, and Windows gave it the Wi-Fi driver again" | Leave it plugged in and run Zadig again (section 4.3, "Then a second time"). If it keeps coming back: section 4.3, "If Windows keeps putting the Wi-Fi driver back" |
+| "The adapter switched to USB 3, and Windows gave it the Wi-Fi driver again" | Leave it plugged in and run Zadig again (section 4.3, "Then a second time") |
+| The Wi-Fi driver keeps coming back, however often Zadig is run | Double-click `fix-windows-driver.cmd` (section 4.3, "The Driver Fix Script") |
 | NO SIGNAL | Check the drone is powered and on the channel shown; press S to find it |
 | Picture breaks into blocks or streaks (Windows) | Section 12 |
 | Picture stalls after a while and does not come back | The drone's transmitter has stopped (section 11): check its battery and lead |

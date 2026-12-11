@@ -79,6 +79,10 @@ S_H3 = make_style("fpv_h3",
     fontName="Helvetica-Bold", fontSize=10, leading=13, keepWithNext=True,
     textColor=C_HEAD3, spaceBefore=8, spaceAfter=3)
 
+S_H4 = make_style("fpv_h4",
+    fontName="Helvetica-BoldOblique", fontSize=9.5, leading=12, keepWithNext=True,
+    textColor=C_HEAD3, spaceBefore=6, spaceAfter=2)
+
 S_CODE = make_style("fpv_code",
     fontName="Courier", fontSize=8, leading=11,
     textColor=HexColor("#1a1a1a"), spaceAfter=4,
@@ -308,6 +312,14 @@ def parse_md(md_text: str):
             continue
 
         # ---- headings ----
+        if stripped.startswith("#### "):
+            if in_table:
+                flush_table()
+            flowables.append(CondPageBreak(20 * mm))  # no heading stranded at a page bottom
+            flowables.append(Paragraph(md_inline(stripped[5:]), S_H4))
+            i += 1
+            continue
+
         if stripped.startswith("### "):
             if in_table:
                 flush_table()
