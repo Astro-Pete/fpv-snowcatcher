@@ -2,8 +2,9 @@
 File: FPV_Snowcatcher User Guide.md
 Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_user_guide_pdf.py builds it)
 Created: 2026-12-11 15:20 (UTC)
-Last modified: 2026-12-11 16:25 (UTC)
+Last modified: 2026-12-11 16:50 (UTC)
 Change log:
+  2026-12-11 16:50 - Section 5.1: the ready-made Mac download (universal app) and the Open Anyway step; 5.x renumbered
   2026-12-11 16:25 - Screenshots of the scan grid (9.1) and the auto tune message (9.2)
   2026-12-11 16:10 - Section 4.1: the ready-made Windows download from GitHub Releases; later 4.x sections renumbered
   2026-12-11 15:20 - Version 0.1: first guide (hardware, adapter checks with the kepyur web app and PlayRX, the
@@ -158,14 +159,22 @@ Double-click **bench-windows.cmd** (no adapter needed). It decodes a test signal
 
 ## 5. Installing on macOS
 
-### 5.1 One-Off Installs
+There are two ways: the **ready-made download** (section 5.1), or **building it from its source code** (sections 5.2 and 5.3). No driver is needed on a Mac.
+
+### 5.1 The Ready-Made Download
+
+1. Open [the latest release](https://github.com/Astro-Pete/fpv-snowcatcher/releases/latest) on GitHub and download **FPV_Snowcatcher-…-macos-universal.zip**. It is one app for Apple silicon and Intel Macs, for macOS 12 or later.
+2. Unzip it and drag **FPV_Snowcatcher.app** into **Applications**.
+3. Open it once. Because the app is not notarized by Apple (it is free software made without an Apple developer account), macOS says it cannot check it for malicious software. Click **Done**, then open **System Settings > Privacy & Security**, scroll down to the message about FPV_Snowcatcher and click **Open Anyway**, then confirm. This is needed only the first time.
+
+The zip also holds a `README.txt` and this guide. The app contains the adapter's Realtek firmware with Realtek's licence for it.
+
+### 5.2 One-Off Installs (Building It Yourself)
 
 1. **Xcode command line tools**: in Terminal run `xcode-select --install` and follow the prompts.
 2. **Rust**: from [rustup.rs](https://rustup.rs), run the install command it shows in Terminal and accept the defaults.
 
-No driver is needed on a Mac.
-
-### 5.2 Building the App
+### 5.3 Building the App
 
 In Terminal:
 
@@ -175,9 +184,9 @@ cd fpv-snowcatcher
 scripts/build-macos-app.sh --install
 ```
 
-This builds **FPV_Snowcatcher.app** and copies it into **Applications** (leave out `--install` to keep it in the project's `dist` folder only). It downloads the adapter's Realtek firmware from linux-firmware the first time, checked against a known checksum, and puts it inside the app.
+This builds **FPV_Snowcatcher.app** and copies it into **Applications** (leave out `--install` to keep it in the project's `dist` folder only; add `--universal` for one app for Apple silicon and Intel Macs, as the download is). It downloads the adapter's Realtek firmware from linux-firmware the first time, checked against a known checksum, and puts it inside the app.
 
-Start it from Applications or Launchpad like any app. The app is signed for your own Mac only; if you copy it to another Mac, open it there the first time with **right-click > Open**.
+Start it from Applications or Launchpad like any app. An app you build yourself opens without the warning in section 5.1; a copy given to another Mac needs the **Open Anyway** step there.
 
 When the adapter is first plugged in, macOS may ask whether to allow the accessory to connect: click **Allow**.
 
@@ -449,5 +458,5 @@ FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects a
 - First release: live view with line-by-line display, PAL and NTSC, colour.
 - DVR recording to H.264 MP4 at three qualities, to any folder or drive.
 - Scan, Auto tune and channel changes in about a seventh of a second.
-- Mac app and Windows build (Direct3D 11 window, WinUSB reads), and a ready-made Windows download.
+- Mac app and Windows build (Direct3D 11 window, WinUSB reads), and ready-made downloads for Windows and macOS.
 - Recovery from USB pauses, stream faults and a lost signal.

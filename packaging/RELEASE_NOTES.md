@@ -10,9 +10,13 @@ Analog 5.8 GHz FPV drone video on a Mac or Windows PC, from an RTL8812BU USB Wi-
 
 Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core from 2013 on, Intel N100). The zip includes `README.txt` and the user guide PDF.
 
-### macOS
+### macOS download
 
-Build the app from source: `scripts/build-macos-app.sh --install` (see the [README](https://github.com/Astro-Pete/fpv-snowcatcher#macos)).
+**FPV_Snowcatcher-…-macos-universal.zip** below: one app for Apple silicon and Intel Macs, macOS 12 or later. No driver needed.
+
+1. Unzip it and drag **FPV_Snowcatcher.app** into Applications.
+2. Open it once. The app isn't notarized by Apple (it's free software without an Apple developer account), so macOS blocks it the first time: click **Done**, then go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. Only needed once.
+3. Plug the adapter into a USB 3 or USB-C port and power the drone. If macOS asks to allow the accessory to connect, click **Allow**.
 
 ### In this release
 
@@ -21,4 +25,4 @@ Build the app from source: `scripts/build-macos-app.sh --install` (see the [READ
 - Scan of all 48 channels, Auto tune, and channel changes in about 0.15 s.
 - Recovery from USB pauses, stream faults and a lost signal.
 
-The zip contains Realtek's RTL8822B firmware from linux-firmware, redistributed unmodified under Realtek's licence (included); it is not covered by the GPL.
+Both downloads contain Realtek's RTL8822B firmware (v30.20.0) from linux-firmware, redistributed unmodified under Realtek's licence (included); it is not covered by the GPL.

@@ -83,7 +83,16 @@ Want to check your adapter first? The [kepyur web app](https://gilankpam.github.
 3. Plug the adapter into a **USB 3** port, power the drone and double-click `fpv-snowcatcher.exe`. If SmartScreen
    warns about an unrecognised app: **More info**, then **Run anyway**.
 
-The zip includes the adapter's Realtek firmware, redistributed unmodified under Realtek's licence (included with it;
+### macOS: ready-made download
+
+1. Download **FPV_Snowcatcher-…-macos-universal.zip** from the
+   [latest release](https://github.com/Astro-Pete/fpv-snowcatcher/releases/latest): one app for Apple silicon and
+   Intel Macs, macOS 12 or later. Unzip it and drag **FPV_Snowcatcher.app** into Applications.
+2. Open it once. It isn't notarized by Apple (no developer account), so macOS blocks it the first time: click
+   **Done**, then **System Settings > Privacy & Security > Open Anyway**. Only needed once.
+3. Plug the adapter into a USB 3 or USB-C port and power the drone. No driver is needed.
+
+Both downloads include the adapter's Realtek firmware, redistributed unmodified under Realtek's licence (included with it;
 it is not covered by the GPL), a README and the user guide.
 
 ### Building from source
@@ -99,7 +108,7 @@ Needs [Rust](https://rustup.rs) and the Xcode command line tools (`xcode-select 
 ```sh
 git clone https://github.com/Astro-Pete/fpv-snowcatcher
 cd fpv-snowcatcher
-scripts/build-macos-app.sh --install    # builds FPV_Snowcatcher.app into /Applications
+scripts/build-macos-app.sh --install    # builds FPV_Snowcatcher.app into /Applications (--universal: Intel too)
 ```
 
 #### Windows 10 / 11

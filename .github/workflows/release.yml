@@ -1,0 +1,127 @@
+# Builds the ready-made downloads:
+#   Windows: fpv-snowcatcher.exe with its firmware, licences and the user guide, zipped.
+#   macOS:   FPV_Snowcatcher.app (universal: Apple silicon + Intel), with a README and the user guide, zipped.
+# Pushing a tag such as v0.1.0 builds both and attaches them to that tag's GitHub release (made if missing).
+# Run by hand (Actions > Release downloads > Run workflow) it only builds them, as artifacts.
+name: Release downloads
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: rustup update stable --no-self-update && rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            tools/nasm-*
+          key: win-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+
+      - name: Build (NASM, exe, firmware)
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          $name = "FPV_Snowcatcher-$ver-windows-x64"
+          $dist = "dist\FPV_Snowcatcher"
+          # Realtek's licence travels with the firmware (redistribution needs its notice)
+          Copy-Item firmware\LICENCE.rtlwifi-firmware.txt "$dist\firmware"
+          Copy-Item packaging\windows\README.txt $dist
+          Copy-Item "docs\user-guide\FPV_Snowcatcher V*.pdf" "$dist\FPV_Snowcatcher User Guide.pdf"
+          & "$dist\fpv-snowcatcher.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "the exe does not run" }
+          & "$dist\fpv-snowcatcher.exe" channels
+          Remove-Item -Force -ErrorAction SilentlyContinue "$dist\fpv-snowcatcher.log"
+          New-Item -ItemType Directory -Force out | Out-Null
+          Compress-Archive -Path $dist -DestinationPath "out\$name.zip"
+          (Get-FileHash -Algorithm SHA256 "out\$name.zip").Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "out\$name.zip.sha256"
+          Get-ChildItem -Recurse $dist | Select-Object FullName, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: rustup update stable --no-self-update && rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: mac-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+
+      - name: Build the universal app
+        run: scripts/build-macos-app.sh --universal
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          name="FPV_Snowcatcher-$ver-macos-universal"
+          app=dist/FPV_Snowcatcher.app
+          lipo -info "$app/Contents/MacOS/fpv-snowcatcher"
+          codesign --verify --verbose "$app"
+          "$app/Contents/MacOS/fpv-snowcatcher" --version
+          arch -x86_64 "$app/Contents/MacOS/fpv-snowcatcher" --version || echo "(no Rosetta on this runner: Intel half not run)"
+          rm -rf "pkg/$name" && mkdir -p "pkg/FPV_Snowcatcher" out
+          ditto "$app" "pkg/FPV_Snowcatcher/FPV_Snowcatcher.app"
+          cp packaging/macos/README.txt "pkg/FPV_Snowcatcher/"
+          cp docs/user-guide/FPV_Snowcatcher\ V*.pdf "pkg/FPV_Snowcatcher/FPV_Snowcatcher User Guide.pdf"
+          ditto -c -k --keepParent "pkg/FPV_Snowcatcher" "out/$name.zip"
+          (cd out && shasum -a 256 "$name.zip" > "$name.zip.sha256")
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: out/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ github.ref_name }}"
+          ls -la out
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --title "FPV_Snowcatcher $tag" --notes-file packaging/RELEASE_NOTES.md
+          fi
+          gh release upload "$tag" out/* --clobber

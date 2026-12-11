@@ -4,3 +4,8 @@
 # Redistributable being installed.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-cpu=x86-64-v3", "-C", "target-feature=+crt-static"]
+
+# Intel Macs (the x86_64 half of the universal app): the same AVX2 level. Every Intel Mac that runs macOS 12, the
+# app's minimum, has it (Haswell, 2013, and later).
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "target-cpu=x86-64-v3"]

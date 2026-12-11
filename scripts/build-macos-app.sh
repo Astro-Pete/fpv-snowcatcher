@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Builds dist/FPV_Snowcatcher.app: the app you double-click (no Terminal needed).
 #
-#   scripts/build-macos-app.sh            build it
-#   scripts/build-macos-app.sh --install  also copy it to /Applications
+#   scripts/build-macos-app.sh              build it
+#   scripts/build-macos-app.sh --install    also copy it to /Applications
+#   scripts/build-macos-app.sh --universal  one app for Apple silicon and Intel Macs (as the release download)
 #
 # Needs: Rust (rustup), Xcode command line tools (xcode-select --install). The Realtek firmware is taken from
 # firmware/rtw8822b_fw.bin, or downloaded from linux-firmware and checked against its known hash.
@@ -20,8 +21,29 @@ FW_URL="https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.
 FW_SHA256="a72da690597bfa99d8eb6fc2ab090d18d8ad92ac2befd35db1c9e3662d8d8418"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 
-echo "== building $APP_NAME $VERSION (release)"
-cargo build --release -p "$BIN"
+INSTALL=0; UNIVERSAL=0
+for a in "$@"; do
+  case "$a" in
+    --install) INSTALL=1 ;;
+    --universal) UNIVERSAL=1 ;;
+    *) echo "unknown option $a" >&2; exit 2 ;;
+  esac
+done
+
+if [ $UNIVERSAL = 1 ]; then
+  echo "== building $APP_NAME $VERSION (release, Apple silicon + Intel)"
+  rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
+  cargo build --release -p "$BIN" --target aarch64-apple-darwin
+  cargo build --release -p "$BIN" --target x86_64-apple-darwin
+  mkdir -p target/universal
+  lipo -create -output "target/universal/$BIN" \
+    "target/aarch64-apple-darwin/release/$BIN" "target/x86_64-apple-darwin/release/$BIN"
+  EXE="target/universal/$BIN"
+else
+  echo "== building $APP_NAME $VERSION (release)"
+  cargo build --release -p "$BIN"
+  EXE="target/release/$BIN"
+fi
 
 echo "== firmware"
 if [ ! -f "$FW" ]; then
@@ -39,9 +61,9 @@ fi
 echo "== bundle"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/firmware"
-cp "target/release/$BIN" "$APP/Contents/MacOS/$BIN"
+cp "$EXE" "$APP/Contents/MacOS/$BIN"
 strip -x "$APP/Contents/MacOS/$BIN"  # debugging data: not needed in the app
-cp "$FW" "$APP/Contents/Resources/firmware/"
+cp "$FW" firmware/LICENCE.rtlwifi-firmware.txt "$APP/Contents/Resources/firmware/"
 cp LICENSE NOTICE.md "$APP/Contents/Resources/"
 
 # icon: every size macOS asks for, from the 1024 px master
@@ -75,12 +97,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# an ad-hoc signature: enough for the app to run on this Mac (not for handing it to others)
+# an ad-hoc signature (no Apple developer account): the app runs on any Mac; a downloaded copy needs
+# System Settings > Privacy & Security > Open Anyway once, as it is not notarized
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1
 codesign --verify "$APP"
 
 echo "== done: $APP"
-if [ "${1:-}" = "--install" ]; then
+if [ $INSTALL = 1 ]; then
   rm -rf "/Applications/$APP_NAME.app"
   cp -R "$APP" /Applications/
   echo "installed: /Applications/$APP_NAME.app"
