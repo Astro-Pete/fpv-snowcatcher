@@ -1106,6 +1106,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fpv-d3d"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fpv-dsp",
+ "fpv-radio",
+ "log",
+ "windows",
+]
+
+[[package]]
 name = "fpv-dsp"
 version = "0.1.0"
 dependencies = [
@@ -1152,6 +1163,7 @@ dependencies = [
  "eframe",
  "egui",
  "env_logger",
+ "fpv-d3d",
  "fpv-dsp",
  "fpv-dvr",
  "fpv-radio",

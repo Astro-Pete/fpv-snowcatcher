@@ -65,6 +65,15 @@ enum Command {
         #[arg(long, default_value_t = 20)]
         seconds: u64,
     },
+    /// Windows: the live picture in a plain Direct3D 11 window (as PlayRX draws it), for SECONDS of streaming,
+    /// then the data blocks lost: a test against the live window.
+    D3dTest {
+        /// Channel, e.g. R8.
+        #[arg(default_value = "R8")]
+        channel: String,
+        #[arg(long, default_value_t = 30)]
+        seconds: u64,
+    },
     /// Record raw IQ with the Rust driver and streamer (40 MS/s, path A) to OUT.cs16 + OUT.json.
     Record {
         /// The transmitter's frequency in MHz, e.g. 5917 for R8.
@@ -201,6 +210,11 @@ fn run() -> Result<()> {
         Command::TuneTest { from, to, rounds } => tune_test(&from, &to, rounds),
         Command::Scan => scan_cmd(),
         Command::EngineTest { channel, seconds } => engine_test(&channel, seconds),
+        Command::D3dTest { channel, seconds } => {
+            let ch = Channel::parse(&channel)
+                .ok_or_else(|| anyhow::anyhow!("unknown channel {channel}"))?;
+            fpv_d3d::window_test(u32::from(ch.mhz()), seconds)
+        }
     }
 }
 

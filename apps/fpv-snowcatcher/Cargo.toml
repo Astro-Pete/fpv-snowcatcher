@@ -13,6 +13,7 @@ serde_json.workspace = true
 fpv-dsp.workspace = true
 fpv-radio.workspace = true
 fpv-dvr.workspace = true
+fpv-d3d.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 env_logger = { workspace = true, features = ["auto-color", "humantime"] }
