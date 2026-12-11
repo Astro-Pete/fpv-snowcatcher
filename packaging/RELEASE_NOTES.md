@@ -7,7 +7,7 @@ Analog 5.8 GHz FPV drone video on a Mac or Windows PC, from an RTL8812BU USB Wi-
 1. Unzip it, e.g. to `C:\FPV_Snowcatcher`.
 2. Give the adapter the **WinUSB** driver once, with [Zadig](https://zadig.akeo.ie) or by accepting the driver install in [PlayRX](https://github.com/scerstt/PlayRX/releases/tag/v0.9.3.43).
 3. Plug the adapter into a **USB 3** port, power the drone, and double-click `fpv-snowcatcher.exe`. If SmartScreen warns about an unrecognised app: **More info**, then **Run anyway**.
-4. The first time on each port, the app switches the adapter to USB 3, which Windows treats as a new device and gives the Wi-Fi driver again; the app says so. Leave it plugged in, run Zadig again, and start the app again. If Windows keeps putting the Wi-Fi driver back, see section 4.3 of the user guide.
+4. The first time on each port, the app switches the adapter to USB 3, which Windows treats as a new device and gives the Wi-Fi driver again; the app says so. Leave it plugged in, run Zadig again, and start the app again. If Windows keeps putting the Wi-Fi driver back, double-click `fix-windows-driver.cmd` in the app's folder (user guide section 4.3).
 
 Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core from 2013 on, Intel N100). The zip includes `README.txt` and the user guide PDF.
 
@@ -23,7 +23,7 @@ Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core
 
 - **Faster decoding, for slower PCs:** the decoder now runs on two threads (as PlayRX's two-core decoding), beside the demodulator on a third, and its filters are quicker. The speed test went from 3.0x to 5.6x real time on an M-series Mac and from 1.14x to 2.13x on an older 4-core Intel i7, which now shows a smooth picture with lower delay. The speed test now times the whole live workload.
 - **No console window on Windows.** A start-up error shows in a message box; the log is `fpv-snowcatcher.log` next to the app.
-- **Clearer Windows driver messages**, and the user guide covers Windows putting its Wi-Fi driver back on the adapter.
+- **`fix-windows-driver.cmd`** beside the exe: when Windows keeps putting its Wi-Fi driver back on the adapter, it stops Windows Update downloading drivers, removes the Realtek package for the adapter and puts it back on WinUSB, asking first (`-Check` only reports, `-Restore` undoes it). Clearer driver messages in the app, and the user guide walks through it.
 - `record --path-b` also saves the adapter's second antenna (for future diversity work).
 
 ### In 0.1.0
