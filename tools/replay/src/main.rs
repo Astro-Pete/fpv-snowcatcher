@@ -64,6 +64,13 @@ enum Command {
         /// Also take the picture row by row (as the live view does) and check it adds up to each finished picture.
         #[arg(long)]
         check_lines: bool,
+        /// Lose this many 8192-sample banks a second (at random), stood in for as the live engine does: a test of
+        /// how lost data looks.
+        #[arg(long, default_value_t = 0.0)]
+        lose: f64,
+        /// With --lose: don't mark the stand-ins lost (the flat lines the decoder drew before).
+        #[arg(long)]
+        lose_unmarked: bool,
         /// Also record the decoded picture as H.264 MP4 into this folder, as the live DVR does.
         #[arg(long)]
         record: Option<PathBuf>,
@@ -116,6 +123,8 @@ fn main() -> Result<()> {
             smooth,
             channel_filter,
             check_lines,
+            lose,
+            lose_unmarked,
             record,
             quality,
         } => {
@@ -136,6 +145,7 @@ fn main() -> Result<()> {
                 o,
                 FrontEndOpts { channel_filter },
                 check_lines,
+                (lose, lose_unmarked),
                 record.as_deref().map(|d| (d, quality.as_str())),
             )
         }
@@ -206,6 +216,7 @@ fn decode(
     o: DecoderOpts,
     fo: FrontEndOpts,
     check_lines: bool,
+    (lose, lose_unmarked): (f64, bool),
     record: Option<(&Path, &str)>,
 ) -> Result<()> {
     let recorder = match record {
@@ -337,16 +348,38 @@ fn decode(
     };
     let mut r = open()?;
     let (mut block, mut dbuf, mut bad) = (Vec::new(), Vec::new(), Vec::new());
+    const BANK: usize = 8192;
+    let p_lose = lose * BANK as f64 / fs;
+    let mut rng = 0x2545_F491_4F6C_DD1Du64;
+    let mut last = fpv_dsp::Cf32::new(0.0, 0.0);
+    let mut n_lost = 0u64;
     let (mut t_demod, mut t_decode) = (0.0f64, 0.0f64);
     let (mut done, mut next_report, mut last_frames) = (0u64, fs as u64, 0u64);
     let t0 = Instant::now();
     while done < total {
-        let n = r.read_block(&mut block, (total - done).min(65536) as usize)?;
+        let chunk = if lose > 0.0 { BANK as u64 } else { 65536 };
+        let n = r.read_block(&mut block, (total - done).min(chunk) as usize)?;
         if n == 0 {
             break;
         }
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        let lost_now = lose > 0.0 && done > 0 && (rng >> 11) as f64 / (1u64 << 53) as f64 <= p_lose;
+        if lost_now {
+            fe.stand_in(last, &mut block[..n]);
+            n_lost += 1;
+        }
+        last = block[n - 1];
         let ta = Instant::now();
         fe.demod(&block, &mut dbuf, o.repair.then_some(&mut bad));
+        if lose_unmarked {
+            for m in &mut bad {
+                if *m == fpv_dsp::MARK_LOST {
+                    *m = 0;
+                }
+            }
+        }
         let tb = Instant::now();
         fe.decode(
             &dbuf,
@@ -383,6 +416,13 @@ fn decode(
     }
     let dt = t0.elapsed().as_secs_f64();
     let s = fe.stats();
+    if lose > 0.0 {
+        eprintln!(
+            "lost {n_lost} banks ({:.1} a second), {} lines kept from the previous picture",
+            n_lost as f64 * fs / done.max(1) as f64,
+            s.lines_lost
+        );
+    }
     let (fw, fh) = *size.lock().unwrap();
     let secs = done as f64 / fs;
     eprintln!(

@@ -3,7 +3,7 @@
 //! Port of kepyur `FrontEnd` (`video.cpp`, PlayRX v0.9.3.43). Block-wise, so the inner loops vectorise.
 
 use crate::Cf32;
-use crate::decoder::{Decoder, DecoderOpts, DecoderStats, FrameSink};
+use crate::decoder::{Decoder, DecoderOpts, DecoderStats, FrameSink, MARK_LOST};
 use std::f64::consts::PI;
 
 const HB: usize = 23; // halfband taps
@@ -64,7 +64,14 @@ pub struct FrontEnd {
     dbuf: Vec<f32>,
     bad: Vec<u8>,
     dec: Decoder,
+    /// The next block demodulated stands in for lost data: all its output marked MARK_LOST.
+    lost_next: bool,
+    /// Output samples still to mark MARK_LOST at the start of the next blocks (the filters' tails).
+    lost_tail: usize,
 }
+
+/// Discriminator samples after a stand-in still marked lost: the channel and halfband filters' settling (~3 us).
+const LOST_TAIL: usize = 64;
 
 impl FrontEnd {
     /// `fs_in`: 40e6 (decimated to 20 MS/s) or 20e6. `shift_hz`: carrier offset from the stream centre.
@@ -135,6 +142,8 @@ impl FrontEnd {
             pref: 0.0,
             dbuf: Vec::new(),
             bad: Vec::new(),
+            lost_next: false,
+            lost_tail: 0,
             dec: Decoder::new(fs_out, sink, o),
         };
         fe.set_shift(shift_hz);
@@ -189,9 +198,49 @@ impl FrontEnd {
         self.bad = bad;
     }
 
+    /// A stand-in for a block of samples lost on the way (the stream dropped it): the carrier at its own frequency
+    /// carried on from `last`, the sample before the hole, into `buf`. The timing runs on through it; and when the
+    /// block is demodulated next (with marks: sparkle repair), its output is marked MARK_LOST, so the decoder keeps
+    /// the previous picture's rows there rather than drawing flat lines.
+    pub fn stand_in(&mut self, last: Cf32, buf: &mut [Cf32]) {
+        let step = Cf32::from_polar(1.0, (2.0 * PI * self.shift / self.fs_in) as f32);
+        let mut z = if last.norm() > 0.0 {
+            last
+        } else {
+            Cf32::new(1.0, 0.0)
+        };
+        for s in buf.iter_mut() {
+            z *= step;
+            *s = z;
+        }
+        self.lost_next = true;
+    }
+
     /// The first half: IQ -> discriminator output (MHz, at `fs_demod`). With `bad` (sparkle repair), each output
-    /// sample is marked 1 where the carrier's envelope collapsed with a phase slip (an FM click).
-    pub fn demod(&mut self, mut xs: &[Cf32], out: &mut Vec<f32>, mut bad: Option<&mut Vec<u8>>) {
+    /// sample is marked 1 where the carrier's envelope collapsed with a phase slip (an FM click), and MARK_LOST
+    /// over a stand-in (`stand_in`).
+    pub fn demod(&mut self, xs: &[Cf32], out: &mut Vec<f32>, mut bad: Option<&mut Vec<u8>>) {
+        self.demod_iq(xs, out, bad.as_deref_mut());
+        let lost = std::mem::take(&mut self.lost_next);
+        if lost {
+            self.lost_tail = LOST_TAIL;
+        }
+        if let Some(b) = bad {
+            let n = if lost {
+                b.len()
+            } else {
+                self.lost_tail.min(b.len())
+            };
+            for m in &mut b[..n] {
+                *m = MARK_LOST;
+            }
+            if !lost {
+                self.lost_tail -= n;
+            }
+        }
+    }
+
+    fn demod_iq(&mut self, mut xs: &[Cf32], out: &mut Vec<f32>, mut bad: Option<&mut Vec<u8>>) {
         out.clear();
         let rep = bad.is_some();
         self.env.clear();

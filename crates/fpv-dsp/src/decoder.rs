@@ -84,6 +84,10 @@ pub struct Lines<'a> {
 
 pub type LineSink = Box<dyn FnMut(&Lines) + Send>;
 
+/// A discriminator sample's mark (`decode`'s `bad`): the data here was lost on the way and stood in for
+/// (`FrontEnd::stand_in`). A line touching one keeps the previous picture's row (sparkle repair on).
+pub const MARK_LOST: u8 = 2;
+
 /// With sparkle repair, a row can still be redrawn until this many rows after it have come in.
 const MEND_LAG: i64 = 3;
 
@@ -146,6 +150,8 @@ pub struct DecoderStats {
     pub rephases: u64,
     pub clicks_repaired: u64,
     pub lines_kept: u64,
+    /// Lines over lost data that kept the previous picture's row.
+    pub lines_lost: u64,
     /// Tracked line period.
     pub line_us: f64,
     /// Locked fraction over the last ~2 fields.
@@ -267,6 +273,7 @@ pub struct Decoder {
     mend_cur: i32,
     clicks_repaired: u64,
     lines_kept: u64,
+    lines_lost: u64,
     // acquisition
     acq: Vec<f32>,
     acq_n: usize,
@@ -381,6 +388,7 @@ impl Decoder {
             mend_cur: -1,
             clicks_repaired: 0,
             lines_kept: 0,
+            lines_lost: 0,
             acq: vec![0.0; (fs * 0.06) as usize], // 60 ms
             acq_n: 0,
             acquiring: true,
@@ -448,6 +456,7 @@ impl Decoder {
             rephases: self.rephases,
             clicks_repaired: self.clicks_repaired,
             lines_kept: self.lines_kept,
+            lines_lost: self.lines_lost,
             line_us: self.t / self.fs * 1e6,
             lock_recent: if self.recent_n > 0 {
                 self.recent_locked as f32 / self.recent_n as f32
@@ -948,10 +957,20 @@ impl Decoder {
         if k < 0 || k >= self.std_.active as i64 {
             return;
         }
+        let rep = self.o.repair;
+        if rep && self.over_lost(ls) {
+            // the data under this line was lost: the row keeps the previous picture of this field (~33 ms old)
+            // rather than the stand-in's flat grey; levels and colour aren't measured from it
+            self.lines_lost += 1;
+            self.bad_from = -1;
+            if self.line_sink.is_some() {
+                self.emit_lines((k + 1 - MEND_LAG).max(0) as usize);
+            }
+            return;
+        }
         if locked_line {
             self.measure_levels(ls);
         }
-        let rep = self.o.repair;
         let hit = rep && self.patch_line(ls); // clicks patched; true = still badly hit
         let mut pal_v = false;
         let col = self.o.colour && locked_line && self.burst(ls, &mut pal_v);
@@ -1117,6 +1136,19 @@ impl Decoder {
             }
         }
         self.bad_from = -1;
+    }
+
+    /// The line's picture (and a little either side) touches data lost on the way (MARK_LOST).
+    fn over_lost(&self, ls: f64) -> bool {
+        let fs = self.fs;
+        let a0 = self.std_.a0_us * 1e-6 * fs;
+        let aw = self.std_.aw_us * 1e-6 * fs;
+        let (s0, s1) = ((ls + a0) as i64 - 16, (ls + a0 + aw) as i64 + 16);
+        let n = self.n as i64;
+        if s1 >= n || n - s0 > MASK as i64 - 32 {
+            return false;
+        }
+        (s0..s1).any(|i| self.bad_ring[ri_i(i)] == MARK_LOST)
     }
 
     /// Sparkle repair: each run of marked samples in the line's picture becomes a straight line between the points

@@ -726,20 +726,16 @@ fn demod_loop(
                 // Banks lost on the way (the stream dropped them, or this queue was full) leave a hole in time:
                 // fed straight on, every line after it is 3.2 lines early and the field torn until the decoder
                 // re-phases (a frame in eight shifted ~20 lines on a PC losing ~20 banks a second). Stood in for by
-                // the carrier at its own frequency, the hole is a few flat lines and the timing runs on through it.
+                // the carrier at its own frequency, the timing runs on through it; marked lost, the decoder keeps
+                // the previous picture's rows there instead of drawing a few flat lines.
                 let lost = last_seq.map_or(0, |l| seq.wrapping_sub(l).wrapping_sub(1));
                 last_seq = Some(seq);
                 if (1..=MAX_FILL_BANKS).contains(&lost)
                     && let Some(fe) = &mut fe
                 {
-                    let step =
-                        Cf32::from_polar(1.0, (std::f64::consts::TAU * fe.shift() / fs) as f32);
-                    let mut z = last_iq;
-                    for s in fill.iter_mut() {
-                        z *= step;
-                        *s = z;
-                    }
                     for _ in 0..lost {
+                        fe.stand_in(last_iq, &mut fill);
+                        last_iq = fill[BANK_SAMPLES - 1];
                         if !send(fe, &fill) {
                             return;
                         }

@@ -59,10 +59,6 @@ pub struct Options {
     pub seconds: Option<u64>,
     /// Decode as usual but never send the picture to the graphics card (a test: is it the drawing?).
     pub no_video: bool,
-    /// Send the graphics card every other row only (the field's own lines; it fills in the rest): half the data.
-    pub half: bool,
-    /// Send the picture at most this many times a second (a test: does the number of uploads matter?).
-    pub video_fps: Option<u32>,
 }
 
 struct App {
@@ -89,9 +85,6 @@ struct App {
     timed: Option<u64>,
     vsync: bool,
     no_video: bool,
-    half: bool,
-    video_fps: Option<u32>,
-    last_upload: Option<Instant>,
     timed_from: Option<(Instant, u64, u64)>,
     /// The scan panel is open.
     scan_open: bool,
@@ -238,9 +231,6 @@ pub fn run(o: Options) -> Result<()> {
                 timed: o.seconds,
                 vsync: o.vsync,
                 no_video: o.no_video,
-                half: o.half,
-                video_fps: o.video_fps,
-                last_upload: None,
                 timed_from: None,
                 scan_open: false,
                 scan_seen: 0,
@@ -394,34 +384,17 @@ impl App {
         let mut l = self.latest.lock().unwrap();
         let fields = l.fields;
         let (y0, y1) = l.dirty;
-        let too_soon = self
-            .video_fps
-            .zip(self.last_upload)
-            .is_some_and(|(fps, t)| {
-                t.elapsed() < Duration::from_secs_f64(1.0 / f64::from(fps.max(1)))
-            });
-        if y0 >= y1 || l.width == 0 || too_soon {
+        if y0 >= y1 || l.width == 0 {
             drop(l);
             self.count_fields(fields);
             return;
         }
-        self.last_upload = Some(Instant::now());
         let w = l.width;
-        let th = if self.half { l.height / 2 } else { l.height };
-        let whole = self.half || self.tex.as_ref().is_none_or(|t| t.resolution() != [w, th]);
-        let (img, pos) = if self.half {
-            // every other row: the field's own lines (smooth_lines fills the rows between from them); the
-            // graphics card's linear filter fills them in again when the picture is stretched to the window
-            let rowb = w * 4;
-            let mut rows = Vec::with_capacity(th * rowb);
-            for r in 0..th {
-                rows.extend_from_slice(&l.rgba[2 * r * rowb..(2 * r + 1) * rowb]);
-            }
-            (
-                egui::ColorImage::from_rgba_unmultiplied([w, th], &rows),
-                [0, 0],
-            )
-        } else if whole {
+        let whole = self
+            .tex
+            .as_ref()
+            .is_none_or(|t| t.resolution() != [w, l.height]);
+        let (img, pos) = if whole {
             (
                 egui::ColorImage::from_rgba_unmultiplied([w, l.height], &l.rgba),
                 [0, 0],
@@ -800,17 +773,7 @@ impl eframe::App for App {
                     } else {
                         std::env::var("WGPU_BACKEND").unwrap_or_default()
                     },
-                    if self.no_video {
-                        ", no video".to_string()
-                    } else {
-                        format!(
-                            "{}{}",
-                            if self.half { ", half" } else { "" },
-                            self.video_fps
-                                .map(|f| format!(", {f} uploads/s"))
-                                .unwrap_or_default()
-                        )
-                    },
+                    if self.no_video { ", no video" } else { "" },
                     self.vsync,
                     st.banks - b0,
                     st.filled - f0,

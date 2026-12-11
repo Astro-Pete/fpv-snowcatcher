@@ -16,7 +16,8 @@ pub mod spectrum;
 pub mod standard;
 
 pub use decoder::{
-    Decoder, DecoderOpts, DecoderStats, Frame, FrameSink, LineSink, Lines, NTSC, PAL, VideoStd,
+    Decoder, DecoderOpts, DecoderStats, Frame, FrameSink, LineSink, Lines, MARK_LOST, NTSC, PAL,
+    VideoStd,
 };
 pub use frontend::{FrontEnd, FrontEndOpts};
 pub use num_complex::Complex32 as Cf32;
