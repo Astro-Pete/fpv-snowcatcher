@@ -1,4 +1,6 @@
 # Windows PCs: build for x86-64-v3 (AVX2 / FMA: every Ryzen, Intel since 2013's Haswell). The decoder's filters
 # run several times faster than on the plain x86-64 default, which only assumes SSE2 and could not keep up.
+# crt-static: the C runtime is built into the exe, so the ready-made download runs without the Visual C++
+# Redistributable being installed.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-cpu=x86-64-v3"]
+rustflags = ["-C", "target-cpu=x86-64-v3", "-C", "target-feature=+crt-static"]

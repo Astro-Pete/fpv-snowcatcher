@@ -1,0 +1,76 @@
+# Builds the ready-made Windows download: fpv-snowcatcher.exe with its firmware, licences and the user guide,
+# zipped. Pushing a tag such as v0.1.0 builds it and attaches it to that tag's GitHub release (made if
+# missing). Run by hand (Actions > Windows release > Run workflow) it only builds the zip as an artifact.
+name: Windows release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: rustup update stable --no-self-update && rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            tools/nasm-*
+          key: win-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+
+      - name: Build (NASM, exe, firmware)
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          $name = "FPV_Snowcatcher-$ver-windows-x64"
+          $dist = "dist\FPV_Snowcatcher"
+          # Realtek's licence for the firmware travels with it (redistribution needs its notice)
+          $lic = "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/LICENSES/LICENCE.rtlwifi-firmware.txt"
+          Invoke-WebRequest -Uri $lic -OutFile "$dist\firmware\LICENCE.rtlwifi-firmware.txt" -UseBasicParsing
+          if ((Get-Item "$dist\firmware\LICENCE.rtlwifi-firmware.txt").Length -lt 1000) { throw "firmware licence download failed" }
+          Copy-Item packaging\windows\README.txt $dist
+          Copy-Item "docs\user-guide\FPV_Snowcatcher V*.pdf" "$dist\FPV_Snowcatcher User Guide.pdf"
+          & "$dist\fpv-snowcatcher.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "the exe does not run" }
+          & "$dist\fpv-snowcatcher.exe" channels
+          Remove-Item -Force -ErrorAction SilentlyContinue "$dist\fpv-snowcatcher.log"
+          Compress-Archive -Path $dist -DestinationPath "$name.zip"
+          (Get-FileHash -Algorithm SHA256 "$name.zip").Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
+          Get-ChildItem -Recurse $dist | Select-Object FullName, Length
+          "ZIP=$name.zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-zip
+          path: |
+            ${{ env.ZIP }}
+            ${{ env.ZIP }}.sha256
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "FPV_Snowcatcher $tag" --notes-file packaging/windows/RELEASE_NOTES.md
+          }
+          gh release upload $tag "${{ env.ZIP }}" "${{ env.ZIP }}.sha256" --clobber
