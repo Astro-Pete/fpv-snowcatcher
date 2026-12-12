@@ -147,6 +147,7 @@ function Get-Packages([string]$key) {
         $p = ''
         $m = [regex]::Match($text, '(?im)^\s*Provider\s*=\s*"?([^"\r\n;]+)')
         if ($m.Success) { $p = $m.Groups[1].Value.Trim() }
+        if ($f.Name -notlike 'oem*') { $p = 'built into Windows' }
         $v = ''
         $m = [regex]::Match($text, '(?im)^\s*DriverVer\s*=\s*([^\r\n;]+)')
         if ($m.Success) { $v = $m.Groups[1].Value.Trim() }
