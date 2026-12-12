@@ -1,32 +1,60 @@
-# FPV_Snowcatcher: keeps the adapter on the WinUSB driver.
+# FPV_Snowcatcher: gives the adapter the WinUSB driver, and keeps it there. Zadig is not needed.
 #
-# The app restarts the adapter every time it opens it (and moves it from USB 2 to USB 3, which Windows sees as a
-# new device). Each time, Windows picks the highest-ranked driver for it. If Windows Update has installed a newer
-# Realtek Wi-Fi driver for the adapter, that outranks the WinUSB driver from Zadig or PlayRX, and the app then
-# reports "Windows is using its Wi-Fi driver for the adapter".
+# Why the Wi-Fi driver kept coming back: the app moves the adapter from USB 2 to USB 3, and Windows then chooses a
+# driver for it again. Realtek's Wi-Fi driver (the one built into Windows, netrtwlanu.inf of 2019, or a newer one from
+# Windows Update) and Zadig's WinUSB match the adapter equally well, so the newer date wins, and Zadig's is dated 2012.
+# The built-in one cannot be removed.
 #
-# This script, after asking:
-#   1. stops Windows Update downloading drivers (for every device on this PC; undo with -Restore),
-#   2. removes the Realtek Wi-Fi driver packages written for the adapter (only those naming its USB ID),
-#   3. puts the adapter back on the WinUSB driver Zadig or PlayRX installed before,
-#   4. shows which driver the adapter now has.
-# It needs administrator rights: Windows asks once.
+# This script makes a small WinUSB driver package for the one adapter you choose, with a better "feature score",
+# which Windows compares before the date. So it wins every time, on every port, on USB 2 and USB 3. The driver itself
+# is Windows' own winusb.sys: the package is only a text file (.inf) saying "use WinUSB for this USB ID".
 #
-#   fix-windows-driver.cmd             (double-click) or: powershell -ExecutionPolicy Bypass -File fix-windows-driver.ps1
-#   ... -Check     only shows the adapter's driver and the driver packages, changes nothing
-#   ... -Restore   lets Windows Update download drivers again (the removed Realtek package can then come back)
-#   ... -Yes       does not ask before changing anything
-#   ... -Id 2357:0116   also an adapter that is not in the list below (its USB ID, from Find adapters in the app).
-#                  Name only the adapter for this app, never the one this PC gets its internet from.
+# What it changes, after asking:
+#   1. makes a one-off certificate on this PC, signs the package with it, and has Windows trust it only while the
+#      package goes in (Windows takes no unsigned package); then the certificate and its key are deleted
+#   2. adds the package and puts the adapter on it
+#   3. makes Windows choose the adapter's driver afresh, to check that WinUSB now wins
+# It removes no other driver and changes no Windows Update setting. The adapter stops working as Wi-Fi on this PC;
+# -Remove undoes all of it. It needs administrator rights: Windows asks once.
+#
+#   fix-windows-driver.cmd      (double-click), or with:
+#     -Check           only shows the adapters and their drivers, changes nothing
+#     -Id 2357:0116    this adapter (its USB ID, from Find adapters in the app), also if it is not plugged in now
+#     -Remove          takes the package away again: the adapter is a Wi-Fi adapter once more
+#     -Restore         lets Windows Update download drivers again (the first version of this script stopped it)
+#     -Yes             does not ask (never takes an adapter that this PC is connected through)
 
-param([switch]$Check, [switch]$Restore, [switch]$Yes, [string]$Id = '')
+param([switch]$Check, [switch]$Remove, [switch]$Restore, [switch]$Yes, [string]$Id = '')
 
 $ErrorActionPreference = 'Stop'
 
+$LogFile = Join-Path $PSScriptRoot 'fix-windows-driver.log'
+$Provider = 'FPV_Snowcatcher'
+$CertName = 'CN=FPV_Snowcatcher WinUSB setup (one-off)'
+$InfDir = Join-Path $env:windir 'INF'
+
+# Known RTL8812BU adapters (crates/rtl8822b/src/adapters.rs)
+$Known = @{
+    'VID_0BDA&PID_B812' = 'Realtek RTL8812BU adapter'
+    'VID_2357&PID_0115' = 'TP-Link Archer T4U v3'
+    'VID_2357&PID_012D' = 'TP-Link Archer T3U'
+    'VID_2357&PID_0138' = 'TP-Link Archer T3U Plus'
+    'VID_2357&PID_0116' = 'TP-Link Archer T5U Plus'
+}
+
 function Finish([int]$code) {
     try { Stop-Transcript | Out-Null } catch { }
-    Write-Host ''
-    Read-Host 'Press Enter to close' | Out-Null
+    # the log is for sending with a question: without the user's and the PC's names
+    try {
+        $keep = @(Get-Content -LiteralPath $LogFile | Where-Object {
+            $_ -notmatch '^(Username|RunAs User|Machine|Host Application|Configuration Name)\s*:'
+        })
+        Set-Content -LiteralPath $LogFile -Value $keep -Encoding UTF8
+    } catch { }
+    if (-not $Yes) {
+        Write-Host ''
+        Read-Host 'Press Enter to close' | Out-Null
+    }
     exit $code
 }
 
@@ -40,6 +68,7 @@ $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]:
 if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $PSCommandPath + '"'))
     if ($Check) { $argList += '-Check' }
+    if ($Remove) { $argList += '-Remove' }
     if ($Restore) { $argList += '-Restore' }
     if ($Yes) { $argList += '-Yes' }
     if ($Id) { $argList += @('-Id', $Id) }
@@ -52,193 +81,358 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     exit 0
 }
 
-# The adapters FPV_Snowcatcher supports (crates/rtl8822b/src/adapters.rs)
-$Ids = @('VID_0BDA&PID_B812', 'VID_2357&PID_0115', 'VID_2357&PID_012D', 'VID_2357&PID_0138', 'VID_2357&PID_0116')
-if ($Id) {
-    $p = $Id.ToUpper().Split(':')
-    $Ids += ('VID_' + $p[0] + '&PID_' + $p[1])
-}
-
-$WuKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
-$SearchKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching'
-$WizardKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'
-
 # A log of this run next to the script (to send with a question)
-try { Start-Transcript -Path (Join-Path $PSScriptRoot 'fix-windows-driver.log') -Force | Out-Null } catch { }
+try { Start-Transcript -Path $LogFile -Force | Out-Null } catch { }
 
+function Get-Prop([string]$instance, [string]$key) {
+    try { (Get-PnpDeviceProperty -InstanceId $instance -KeyName $key -ErrorAction Stop).Data } catch { $null }
+}
+
+# The plugged-in USB devices that are, or may be, the adapter. Key: what the package must name, "VID_2357&PID_0116",
+# or with "&MI_02" for an adapter that shares its plug with Bluetooth.
 function Get-Adapters {
-    # every instance Windows knows, plugged in or not (USB 2 and USB 3 are separate instances, one per port)
-    Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object {
-        $id = $_.InstanceId.ToUpper()
-        $hit = $false
-        foreach ($v in $Ids) {
-            if ($id.StartsWith('USB\' + $v + '\')) { $hit = $true }
+    $net = @(Get-NetAdapter -ErrorAction SilentlyContinue)
+    foreach ($d in @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue)) {
+        if ($d.InstanceId.ToUpper() -notmatch '^USB\\((VID_[0-9A-F]{4}&PID_[0-9A-F]{4})(&MI_[0-9A-F]{2})?)\\') { continue }
+        $key = $Matches[1]
+        $usb = $Matches[2]
+        $svc = [string](Get-Prop $d.InstanceId 'DEVPKEY_Device_Service')
+        if ($svc -eq 'usbccgp') { continue } # (the parent of a combined device: its parts are listed themselves)
+        $asked = $Id -and ($usb -eq ('VID_' + $Id.ToUpper().Replace(':', '&PID_')))
+        $isKnown = $Known.ContainsKey($usb) -and ($d.Class -ne 'Bluetooth')
+        # else only network adapters; not wired ones
+        $isWifi = ($d.Class -eq 'Net') -and (($d.FriendlyName -match 'wireless|wi-?fi|wlan|802\.11') -or ($d.FriendlyName -notmatch 'ethernet|gbe|\blan\b'))
+        if (-not ($asked -or $isKnown -or $isWifi)) { continue }
+        if ($Id -and -not $asked) { continue }
+        $name = $d.FriendlyName
+        if ($Known.ContainsKey($usb)) { $name = $Known[$usb] }
+        $n = $net | Where-Object { $_.PnPDeviceID -eq $d.InstanceId } | Select-Object -First 1
+        [pscustomobject]@{
+            Key       = $key
+            Name      = $name
+            Known     = [bool]($Known.ContainsKey($usb))
+            Instance  = $d.InstanceId
+            Service   = $svc
+            Inf       = [string](Get-Prop $d.InstanceId 'DEVPKEY_Device_DriverInfPath')
+            Provider  = [string](Get-Prop $d.InstanceId 'DEVPKEY_Device_DriverProvider')
+            Connected = [bool]($n -and $n.Status -eq 'Up')
         }
-        $hit
     }
 }
 
-function Get-Prop($dev, [string]$key) {
-    try {
-        (Get-PnpDeviceProperty -InstanceId $dev.InstanceId -KeyName $key -ErrorAction Stop).Data
-    } catch {
-        $null
+function Show-Adapter($a, [string]$number) {
+    $vp = $a.Key -replace 'VID_([0-9A-F]{4})&PID_([0-9A-F]{4})', '$1:$2'
+    Write-Host ('  ' + $number + $a.Name + '  (' + $vp.ToLower() + ')')
+    if ($a.Service -eq 'WinUSB') {
+        $by = 'Zadig or PlayRX: Windows may go back to the Wi-Fi driver'
+        if ($a.Provider -like ($Provider + '*')) { $by = 'set up by this script' }
+        Write-Host ('      WinUSB, ' + $a.Inf + ' (' + $by + ')')
+    } elseif ($a.Service) {
+        Write-Host ('      Wi-Fi driver: ' + $a.Service + ', ' + $a.Inf + ', ' + $a.Provider)
+    } else {
+        Write-Host '      no driver yet'
+    }
+    if ($a.Connected) {
+        Write-Host '      THIS PC IS CONNECTED TO A NETWORK THROUGH THIS ADAPTER' -ForegroundColor Yellow
     }
 }
 
-function Show-Adapters {
-    $devs = @(Get-Adapters)
-    if ($devs.Count -eq 0) {
-        Write-Host 'No supported adapter has been plugged into this PC yet.'
-        return
-    }
-    foreach ($d in $devs) {
-        $svc = Get-Prop $d 'DEVPKEY_Device_Service'
-        $inf = Get-Prop $d 'DEVPKEY_Device_DriverInfPath'
-        $prov = Get-Prop $d 'DEVPKEY_Device_DriverProvider'
-        if ($d.Present) { $state = 'plugged in' } else { $state = 'not plugged in' }
-        if ($svc -and $svc.ToUpper() -eq 'WINUSB') { $verdict = 'WinUSB: OK for FPV_Snowcatcher' }
-        elseif ($svc) { $verdict = 'NOT WinUSB: the app cannot use it like this' }
-        else { $verdict = 'no driver yet' }
-        Write-Host ('  ' + $d.InstanceId + '  (' + $state + ')')
-        Write-Host ('      driver: ' + $svc + ', ' + $inf + ', ' + $prov + '  -> ' + $verdict)
-    }
-}
-
-# The third-party driver packages (oem*.inf) that name one of the adapters' USB IDs. WinUSB ones (Zadig and
-# PlayRX make them with libwdi) are kept; any other is a Wi-Fi driver competing with them.
-function Get-Packages {
-    $out = @()
-    foreach ($f in @(Get-ChildItem (Join-Path $env:windir 'INF\oem*.inf') -ErrorAction SilentlyContinue)) {
-        $text = Get-Content -LiteralPath $f.FullName -Raw -ErrorAction SilentlyContinue
-        if (-not $text) { continue }
-        $up = $text.ToUpper()
-        $named = $false
-        foreach ($v in $Ids) {
-            if ($up.Contains($v)) { $named = $true }
-        }
-        if (-not $named) { continue }
-        $prov = ''
-        $m = [regex]::Match($text, '(?im)^\s*Provider\s*=\s*"?([^"\r\n]+)')
-        if ($m.Success) { $prov = $m.Groups[1].Value.Trim() }
-        $ver = ''
+# The driver packages on this PC that name an adapter: added ones (oem*.inf) and the ones that came with Windows
+function Get-Packages([string]$key) {
+    $files = @(Get-ChildItem (Join-Path $InfDir 'oem*.inf') -ErrorAction SilentlyContinue)
+    $files += @(Get-ChildItem (Join-Path $InfDir 'net*.inf') -ErrorAction SilentlyContinue)
+    foreach ($f in $files) {
+        try { $text = [IO.File]::ReadAllText($f.FullName) } catch { continue }
+        if ($text.IndexOf($key, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+        $p = ''
+        $m = [regex]::Match($text, '(?im)^\s*Provider\s*=\s*"?([^"\r\n;]+)')
+        if ($m.Success) { $p = $m.Groups[1].Value.Trim() }
+        $v = ''
         $m = [regex]::Match($text, '(?im)^\s*DriverVer\s*=\s*([^\r\n;]+)')
-        if ($m.Success) { $ver = $m.Groups[1].Value.Trim() }
-        $out += [pscustomobject]@{
-            Name     = $f.Name
-            Path     = $f.FullName
-            Provider = $prov
-            Version  = $ver
-            WinUsb   = ($up.Contains('LIBWDI') -or $up.Contains('WINUSB'))
+        if ($m.Success) { $v = $m.Groups[1].Value.Trim() }
+        $kind = 'Wi-Fi driver'
+        if ($text -match '(?i)winusb') { $kind = 'WinUSB' }
+        [pscustomobject]@{ Name = $f.Name; Kind = $kind; Provider = $p; Version = $v }
+    }
+}
+
+function Show-Packages([string]$key) {
+    Write-Host ('Drivers on this PC that name ' + $key + ':')
+    $all = @(Get-Packages $key)
+    if ($all.Count -eq 0) { Write-Host '  (none)' }
+    foreach ($p in $all) {
+        Write-Host ('  ' + $p.Name + ': ' + $p.Kind + ', ' + $p.Provider + ', ' + $p.Version)
+    }
+}
+
+# Runs pnputil; 259 (no device needed it) and 3010 (restart wanted) are not failures
+function Invoke-PnpUtil([string[]]$list) {
+    & pnputil.exe @list | Out-Host
+    $script:PnpCode = $LASTEXITCODE
+    ($LASTEXITCODE -eq 0) -or ($LASTEXITCODE -eq 259) -or ($LASTEXITCODE -eq 3010)
+}
+
+function Wait-Driver([string]$instance, [int]$seconds) {
+    $end = (Get-Date).AddSeconds($seconds)
+    $svc = ''
+    while ((Get-Date) -lt $end) {
+        Start-Sleep -Milliseconds 700
+        $svc = [string](Get-Prop $instance 'DEVPKEY_Device_Service')
+        $inf = [string](Get-Prop $instance 'DEVPKEY_Device_DriverInfPath')
+        $d = Get-PnpDevice -InstanceId $instance -ErrorAction SilentlyContinue
+        if ($d -and $d.Present -and $svc -and $inf) { break }
+    }
+    $svc
+}
+
+# This script's own packages (all, or the ones for one adapter)
+function Get-OwnPackages([string]$key) {
+    foreach ($f in @(Get-ChildItem (Join-Path $InfDir 'oem*.inf') -ErrorAction SilentlyContinue)) {
+        try { $text = [IO.File]::ReadAllText($f.FullName) } catch { continue }
+        if ($text -notmatch '(?im)^\s*CatalogFile\s*=\s*fpv_winusb_') { continue }
+        if ($key -and ($text.IndexOf('USB\' + $key, [StringComparison]::OrdinalIgnoreCase) -lt 0)) { continue }
+        $f.Name
+    }
+}
+
+# Trusts the one-off certificate, or stops trusting it
+function Edit-Trust($cert, [string]$action) {
+    foreach ($name in 'Root', 'TrustedPublisher') {
+        $store = New-Object Security.Cryptography.X509Certificates.X509Store($name, 'LocalMachine')
+        $store.Open('ReadWrite')
+        try { if ($action -eq 'Add') { $store.Add($cert) } else { $store.Remove($cert) } } finally { $store.Close() }
+    }
+}
+
+# Makes the package for one adapter, signs it and installs it. True if Windows took it.
+function Install-Package([string]$key, [string]$name) {
+    $work = Join-Path $env:windir ('Temp\fpv-winusb-' + [guid]::NewGuid().ToString('N'))
+    $pkg = Join-Path $work 'package'
+    New-Item -ItemType Directory -Path $pkg -Force | Out-Null
+    try {
+        $base = 'fpv_winusb_' + ($key -replace '[^0-9A-Za-z]', '_').ToLower()
+        # (yesterday: a date in the future, in another time zone, would be refused)
+        $date = (Get-Date).AddDays(-1).ToString('MM/dd/yyyy', [Globalization.CultureInfo]::InvariantCulture)
+        $safe = ($name -replace '[^0-9A-Za-z .,()+/-]', '').Trim()
+        $inf = @"
+; WinUSB for one USB adapter, made on this PC by FPV_Snowcatcher's fix-windows-driver.
+; FeatureScore puts it before drivers that match the adapter equally well (the default is FF; lower is better).
+[Version]
+Signature   = "`$Windows NT`$"
+Class       = USBDevice
+ClassGuid   = {88BAE032-5A81-49f0-BC3D-A4FF138216D6}
+Provider    = "$Provider"
+CatalogFile = $base.cat
+DriverVer   = $date,10.0.0.1
+PnpLockdown = 1
+
+[Manufacturer]
+"$Provider" = Adapter,NTamd64,NTarm64
+
+[Adapter.NTamd64]
+"$safe (WinUSB, for FPV_Snowcatcher)" = USB_Install, USB\$key
+
+[Adapter.NTarm64]
+"$safe (WinUSB, for FPV_Snowcatcher)" = USB_Install, USB\$key
+
+[USB_Install]
+Include      = winusb.inf
+Needs        = WINUSB.NT
+FeatureScore = 10
+
+[USB_Install.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[USB_Install.HW]
+AddReg = Dev_AddReg
+
+[Dev_AddReg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{5C0D0C5E-6C0B-4E0B-9C9A-2B7A0F8812B0}"
+"@
+        $infPath = Join-Path $pkg ($base + '.inf')
+        [IO.File]::WriteAllText($infPath, (($inf -replace "`r`n", "`n") -replace "`n", "`r`n"), [Text.Encoding]::ASCII)
+
+        # the catalog (the package's fingerprint), made beside the folder so it does not list itself
+        $cat = Join-Path $work ($base + '.cat')
+        New-FileCatalog -Path $pkg -CatalogFilePath $cat -CatalogVersion 2.0 | Out-Null
+
+        $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $CertName -CertStoreLocation 'Cert:\LocalMachine\My' `
+            -KeyExportPolicy NonExportable -KeyLength 2048 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(2)
+        $public = New-Object Security.Cryptography.X509Certificates.X509Certificate2(, $cert.RawData)
+        try {
+            Edit-Trust $public 'Add'
+            $sig = Set-AuthenticodeSignature -FilePath $cat -Certificate $cert -HashAlgorithm SHA256
+            if ($sig.Status -ne 'Valid') { throw ('signing the package failed: ' + $sig.StatusMessage) }
+            Copy-Item -LiteralPath $cat -Destination $pkg
+            Invoke-PnpUtil @('/add-driver', $infPath, '/install')
+        } finally {
+            # the certificate has done its only job
+            Edit-Trust $public 'Remove'
+            Remove-Item -LiteralPath ('Cert:\LocalMachine\My\' + $cert.Thumbprint) -DeleteKey
+            if (Get-OneOffCerts) { Write-Host 'Warning: the one-off certificate could not be deleted.' -ForegroundColor Yellow }
+        }
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Get-OneOffCerts {
+    foreach ($s in 'My', 'Root', 'TrustedPublisher') {
+        Get-ChildItem ('Cert:\LocalMachine\' + $s) | Where-Object { $_.Subject -eq $CertName }
+    }
+}
+
+function Remove-Everything {
+    $own = @(Get-OwnPackages '')
+    foreach ($o in $own) {
+        Write-Host ('Removing ' + $o + ' ...')
+        if (-not (Invoke-PnpUtil @('/delete-driver', $o, '/uninstall', '/force'))) {
+            Write-Host ('  pnputil could not remove it (exit code ' + $PnpCode + ').') -ForegroundColor Yellow
         }
     }
-    $out
+    Get-OneOffCerts | ForEach-Object { Remove-Item -LiteralPath $_.PSPath } # (none, unless a run was cut short)
+    Invoke-PnpUtil @('/scan-devices') | Out-Null
+    $own.Count
 }
 
-function Show-Packages($pkgs) {
-    if ($pkgs.Count -eq 0) {
-        Write-Host '  (none)'
-        return
-    }
-    foreach ($p in $pkgs) {
-        if ($p.WinUsb) { $kind = 'WinUSB (Zadig / PlayRX)' } else { $kind = 'Wi-Fi driver' }
-        Write-Host ('  ' + $p.Name + ': ' + $kind + ', provider ' + $p.Provider + ', version ' + $p.Version)
-    }
-}
-
-Write-Host 'FPV_Snowcatcher: adapter driver check' -ForegroundColor Cyan
+Write-Host 'FPV_Snowcatcher: WinUSB driver for the adapter' -ForegroundColor Cyan
+Write-Host ('Windows ' + [Environment]::OSVersion.Version)
 Write-Host ''
 
 if ($Restore) {
-    Remove-ItemProperty -Path $WuKey -Name 'ExcludeWUDriversInQualityUpdate' -ErrorAction SilentlyContinue
-    Remove-ItemProperty -Path $WizardKey -Name 'DriverUpdateWizardWuSearchEnabled' -ErrorAction SilentlyContinue
-    if (-not (Test-Path $SearchKey)) { New-Item -Path $SearchKey -Force | Out-Null }
-    Set-ItemProperty -Path $SearchKey -Name 'SearchOrderConfig' -Value 1 -Type DWord
+    Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ExcludeWUDriversInQualityUpdate' -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching' -Name 'DriverUpdateWizardWuSearchEnabled' -ErrorAction SilentlyContinue
+    Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching' -Name 'SearchOrderConfig' -Value 1 -Type DWord
     Write-Host 'Windows Update may download drivers again.'
-    Write-Host 'If it brings back the Realtek Wi-Fi driver for the adapter, run this script again (without -Restore).'
     Finish 0
 }
 
-Write-Host 'The adapter (each USB port, USB 2 and USB 3, is a separate entry to Windows):'
-Show-Adapters
-Write-Host ''
-$pkgs = @(Get-Packages)
-Write-Host 'Driver packages for the adapter in Windows'' driver store:'
-Show-Packages $pkgs
-$wifi = @($pkgs | Where-Object { -not $_.WinUsb })
-$usb = @($pkgs | Where-Object { $_.WinUsb })
-Write-Host ''
-
-if ($Check) { Finish 0 }
-
-Write-Host 'This will:'
-Write-Host '  1. stop Windows Update downloading drivers, for every device on this PC'
-Write-Host '     (new drivers then come only from installing them yourself; undo: run this with -Restore)'
-if ($wifi.Count -gt 0) {
-    Write-Host ('  2. remove the Wi-Fi driver package(s) above (' + (($wifi | ForEach-Object { $_.Name }) -join ', ') + '),')
-    Write-Host '     so the adapter no longer works as a normal Wi-Fi card on this PC, only in FPV_Snowcatcher'
-} else {
-    Write-Host '  2. (no Wi-Fi driver package names the adapter: nothing to remove)'
+if ($Remove) {
+    $n = Remove-Everything
+    if ($n -eq 0) { Write-Host 'This script has no driver package on this PC.' }
+    else { Write-Host 'Done. Unplug the adapter and plug it in again: Windows gives it its Wi-Fi driver.' -ForegroundColor Green }
+    Finish 0
 }
-if ($usb.Count -gt 0) {
-    Write-Host '  3. put the adapter back on the WinUSB driver already installed'
-} else {
-    Write-Host '  3. (no WinUSB driver is installed for the adapter yet: you will need Zadig, see the end)'
+
+$found = @(Get-Adapters)
+if ($found.Count -gt 0) {
+    Write-Host 'USB Wi-Fi adapters plugged in:'
+    for ($i = 0; $i -lt $found.Count; $i++) { Show-Adapter $found[$i] ('[' + ($i + 1) + '] ') }
+    Write-Host ''
 }
-Write-Host ''
-if (-not $Yes) {
-    $a = Read-Host 'Go ahead? (y/n)'
-    if ($a -notmatch '^(y|yes)$') {
+
+if ($Check) {
+    if ($found.Count -eq 0) { Write-Host 'No USB Wi-Fi adapter is plugged in.' }
+    foreach ($k in @($found | ForEach-Object { $_.Key } | Select-Object -Unique)) { Show-Packages $k }
+    Finish 0
+}
+
+# Which one
+$target = $null
+if ($found.Count -eq 0) {
+    if (-not $Id) {
+        Write-Host 'No USB Wi-Fi adapter is plugged in. Plug it in, then run this again.' -ForegroundColor Yellow
+        Finish 1
+    }
+    $key = 'VID_' + $Id.ToUpper().Replace(':', '&PID_')
+    $name = 'USB adapter ' + $Id.ToLower()
+    if ($Known.ContainsKey($key)) { $name = $Known[$key] }
+    Write-Host ($name + ' is not plugged in: the driver will be ready for when it is.')
+} else {
+    $sure = @($found | Where-Object { $_.Known -and -not $_.Connected })
+    if ($Id) { $sure = $found }
+    if ($sure.Count -eq 1) {
+        $target = $sure[0]
+    } elseif ($Yes) {
+        Write-Host 'Cannot tell which adapter to use: name it with -Id. Nothing was changed.' -ForegroundColor Yellow
+        Finish 1
+    } else {
+        Write-Host 'Choose the adapter for FPV_Snowcatcher: one with an RTL8812BU chip, NOT the one this PC uses for Wi-Fi.'
+        $c = Read-Host ('Its number (1-' + $found.Count + '), or Enter to stop')
+        if ($c -notmatch '^\d{1,3}$' -or [int]$c -lt 1 -or [int]$c -gt $found.Count) {
+            Write-Host 'Nothing was changed.'
+            Finish 1
+        }
+        $target = $found[[int]$c - 1]
+    }
+    $key = $target.Key
+    $name = $target.Name
+}
+
+if ($target -and $target.Connected) {
+    Write-Host ''
+    Write-Host ($name + ' is connected to a network now. With WinUSB it stops being a Wi-Fi adapter,') -ForegroundColor Yellow
+    Write-Host 'and this PC may lose its internet connection.' -ForegroundColor Yellow
+    if ($Yes) { Write-Host 'Nothing was changed.'; Finish 1 }
+    if ((Read-Host 'Type WIFI to use it anyway, or press Enter to stop') -cne 'WIFI') {
         Write-Host 'Nothing was changed.'
         Finish 1
     }
 }
 
-# 1. No drivers from Windows Update (the policy) and no automatic driver search (Device Installation Settings: No)
-if (-not (Test-Path $WuKey)) { New-Item -Path $WuKey -Force | Out-Null }
-Set-ItemProperty -Path $WuKey -Name 'ExcludeWUDriversInQualityUpdate' -Value 1 -Type DWord
-if (-not (Test-Path $SearchKey)) { New-Item -Path $SearchKey -Force | Out-Null }
-Set-ItemProperty -Path $SearchKey -Name 'SearchOrderConfig' -Value 0 -Type DWord
-if (-not (Test-Path $WizardKey)) { New-Item -Path $WizardKey -Force | Out-Null }
-Set-ItemProperty -Path $WizardKey -Name 'DriverUpdateWizardWuSearchEnabled' -Value 0 -Type DWord
-Write-Host 'Windows Update no longer downloads drivers.'
-
-# 2. Remove the Realtek Wi-Fi packages for the adapter
-foreach ($p in $wifi) {
-    Write-Host ('Removing ' + $p.Name + ' (' + $p.Provider + ' ' + $p.Version + ') ...')
-    & pnputil.exe /delete-driver $p.Name /uninstall /force | Out-Host
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host ('  pnputil could not remove ' + $p.Name + ' (exit code ' + $LASTEXITCODE + ').') -ForegroundColor Yellow
+Show-Packages $key
+Write-Host ''
+Write-Host ('This will give ' + $name + ' the WinUSB driver, so that Windows keeps it there:')
+Write-Host '  - a small driver package for this adapter only, using Windows'' own WinUSB driver'
+Write-Host '  - a one-off certificate to sign it, trusted only while it is installed, then deleted'
+Write-Host 'The adapter stops working as Wi-Fi on this PC. To undo: fix-windows-driver.cmd -Remove'
+Write-Host ''
+if (-not $Yes) {
+    if ((Read-Host 'Go ahead? (y/n)') -notmatch '^(y|yes)$') {
+        Write-Host 'Nothing was changed.'
+        Finish 1
     }
 }
 
-# 3. WinUSB back on every plugged-in instance (a package is matched again when an instance next appears too)
-foreach ($p in $usb) {
-    Write-Host ('Installing ' + $p.Name + ' (WinUSB) for the adapter ...')
-    & pnputil.exe /add-driver $p.Path /install | Out-Host
+$ok = $false
+try {
+    foreach ($o in @(Get-OwnPackages $key)) {
+        Write-Host ('Replacing ' + $o + ' from an earlier run ...')
+        Invoke-PnpUtil @('/delete-driver', $o, '/uninstall', '/force') | Out-Null
+    }
+    $ok = Install-Package $key $name
+    if (-not $ok) { Write-Host ('Windows did not take the package (exit code ' + $PnpCode + ').') -ForegroundColor Yellow }
+} catch {
+    Write-Host ('Failed: ' + $_.Exception.Message) -ForegroundColor Red
 }
-& pnputil.exe /scan-devices | Out-Null
-Start-Sleep -Seconds 3
+
+if ($ok -and -not $target) {
+    Write-Host ''
+    Write-Host 'Done: plug the adapter in and start FPV_Snowcatcher.' -ForegroundColor Green
+    Finish 0
+}
+
+if ($ok) {
+    # As if it had just been plugged in: Windows chooses the driver afresh, which is what used to go wrong
+    Write-Host ''
+    Write-Host 'Checking that Windows keeps it: choosing the driver afresh ...'
+    [void](Invoke-PnpUtil @('/remove-device', $target.Instance))
+    [void](Invoke-PnpUtil @('/scan-devices'))
+    $svc = Wait-Driver $target.Instance 25
+    $inf = [string](Get-Prop $target.Instance 'DEVPKEY_Device_DriverInfPath')
+    $own = @(Get-OwnPackages $key)
+    Write-Host ('The adapter now: ' + $svc + ', ' + $inf)
+    if ($svc -eq 'WinUSB' -and $own -contains $inf) {
+        Write-Host ''
+        Write-Host 'Done: the adapter is on WinUSB and stays there. Start FPV_Snowcatcher.' -ForegroundColor Green
+        Finish 0
+    }
+    if (-not $svc) {
+        Write-Host ''
+        Write-Host 'The driver is installed, but the adapter has not come back by itself.' -ForegroundColor Yellow
+        Write-Host 'Unplug it, wait five seconds, plug it in again, and run: fix-windows-driver.cmd -Check'
+        Finish 1
+    }
+}
 
 Write-Host ''
-Write-Host 'The adapter now:'
-Show-Adapters
-$present = @(Get-Adapters | Where-Object { $_.Present })
-$bad = @($present | Where-Object {
-    $s = Get-Prop $_ 'DEVPKEY_Device_Service'
-    -not ($s -and $s.ToUpper() -eq 'WINUSB')
-})
-Write-Host ''
-if ($usb.Count -eq 0 -or $bad.Count -gt 0) {
-    Write-Host 'Still not on WinUSB. With the adapter plugged in, run Zadig (https://zadig.akeo.ie):' -ForegroundColor Yellow
-    Write-Host '  Options > List All Devices, pick the adapter, choose WinUSB, Replace Driver.'
-    Write-Host '  Then start FPV_Snowcatcher; if it says the adapter switched to USB 3 with the Wi-Fi driver,'
-    Write-Host '  run Zadig once more for it. With the Realtek package gone, Windows now keeps WinUSB.'
-    Finish 1
-}
-if ($present.Count -eq 0) {
-    Write-Host 'Done. Plug the adapter in and start FPV_Snowcatcher.'
-} else {
-    Write-Host 'Done: the adapter is on WinUSB. Start FPV_Snowcatcher.' -ForegroundColor Green
-}
-Finish 0
+Write-Host 'That did not work. Please send fix-windows-driver.log (next to this script) with your question.' -ForegroundColor Yellow
+# what Windows itself says about how it chose, for the log
+try {
+    Write-Host 'From Windows'' own driver log:'
+    Get-Content (Join-Path $InfDir 'setupapi.dev.log') -Tail 4000 |
+        Select-String -SimpleMatch -Pattern $key, 'fpv_winusb', 'Rank', 'Driver Node', 'Selected', '!!!', 'Catalog' |
+        Select-Object -Last 80 | ForEach-Object { Write-Host ('  ' + $_.Line.Trim()) }
+} catch { }
+Finish 1

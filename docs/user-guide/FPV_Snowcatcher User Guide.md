@@ -2,9 +2,10 @@
 File: FPV_Snowcatcher User Guide.md
 Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_user_guide_pdf.py builds it)
 Created: 2026-12-11 15:20 (UTC)
-Last modified: 2026-12-12 10:51 (UTC)
+Last modified: 2026-12-12 11:48 (UTC)
 Change log:
-  2026-12-12 10:51 - Find adapters and adding a USB ID (6.4); T5U Plus; probe's new output; fix script's -Id
+  2026-12-12 11:48 - Section 4.3 rewritten: fix-windows-driver.cmd sets up WinUSB by itself, Zadig not needed
+  2026-12-12 10:51 - Find adapters and adding a USB ID (6.4); T5U Plus; probe's new output
   2026-12-11 22:50 - Still weave off by default (it froze the picture now and then on an older PC)
   2026-12-11 22:15 - Still weave (7.5 and 7.13)
   2026-12-11 21:50 - Clean OSD colour (7.5 and 7.12)
@@ -54,7 +55,7 @@ Any adapter with the **Realtek RTL8812BU** chip. The app asks each adapter's chi
 | Adapter | USB ID | Notes |
 |---|---|---|
 | TP-Link Archer T3U Plus | 2357:0138 | Tested with this app (Mac and Windows) |
-| TP-Link Archer T5U Plus | 2357:0116 | Tested with this app (Mac) |
+| TP-Link Archer T5U Plus | 2357:0116 | Tested with this app (Mac and Windows) |
 | TP-Link Archer T4U v3 | 2357:0115 | Used by the upstream projects |
 | TP-Link Archer T3U | 2357:012d | Used by the upstream projects |
 | Other RTL8812BU adapters | 0bda:b812 | Realtek's own ID |
@@ -129,67 +130,37 @@ The build script downloads the rest itself, each checked against a known checksu
 
 ### 4.3 The WinUSB Driver (Once)
 
-Windows normally gives the adapter its Wi-Fi driver. FPV_Snowcatcher needs the general-purpose **WinUSB** driver instead. Either way below works; you only need one.
-
-**Option A: PlayRX's installer.** Accept the driver install when installing PlayRX (section 3.2).
-
-**Option B: Zadig.**
-
-1. Plug the adapter into a USB 3 port.
-2. Download and run [Zadig](https://zadig.akeo.ie).
-3. Choose **Options > List All Devices**.
-4. Pick the adapter (it shows as an 802.11ac device; for the T3U Plus the USB ID is **2357 0138**, for the T5U Plus **2357 0116**). **Make sure it is not the adapter the PC gets its internet from:** that one would stop working as Wi-Fi.
-5. Choose **WinUSB** as the target driver and click **Replace Driver**.
-
-**Then a second time, for USB 3.** A freshly plugged-in adapter starts on USB 2, and the app switches it to USB 3 when it starts. To Windows, the adapter on USB 3 is a new device, and Windows gives it the Wi-Fi driver again. So the first time on each PC:
-
-1. Start FPV_Snowcatcher. It switches the adapter to USB 3, then says Windows gave it the Wi-Fi driver again.
-2. Leave the adapter plugged in, run Zadig again, and install WinUSB for it as before.
-3. Start FPV_Snowcatcher again.
-
-Windows remembers this for that USB port. Using a different port needs the same two steps once more.
-
-**If Windows keeps putting the Wi-Fi driver back.** On some PCs Windows Update has installed a newer Realtek driver for the adapter. Windows then picks that driver again each time the adapter restarts, and the app restarts it every time it opens it. The app then keeps saying Windows is using its Wi-Fi driver, however often Zadig is run.
-
-#### The Driver Fix Script
-
-The app's folder has **fix-windows-driver.cmd** for this. It needs the WinUSB driver to have been installed once, with Zadig or PlayRX, so there is one to go back to.
+Windows normally gives the adapter its Wi-Fi driver. FPV_Snowcatcher needs Windows' general-purpose **WinUSB** driver instead. The app's folder has a script that sets it up, once for each kind of adapter. No other program is needed.
 
 1. Plug the adapter in and close FPV_Snowcatcher.
 2. Double-click **fix-windows-driver.cmd**. Windows asks for administrator rights: click **Yes**. A blue PowerShell window opens.
-3. It lists what it found:
-   - **The adapter:** each entry Windows has for it (one per USB port, USB 2 and USB 3 separately), with its driver. **WinUSB: OK** is what the app needs.
-   - **Driver packages:** the driver files on the PC that name the adapter. A **WinUSB (Zadig / PlayRX)** package is the one to keep; a **Wi-Fi driver** package is the one taking over.
-4. It says what it will change, and asks **Go ahead? (y/n)**. Type **y** and press Enter. Anything else changes nothing.
-5. It then:
-   - **Stops Windows Update downloading drivers,** so the Realtek driver can't come back. This applies to every device on the PC: new drivers then come only from installing them yourself.
-   - **Removes the Wi-Fi driver packages** that name the adapter's USB ID. Driver packages for other devices, such as the PC's own Wi-Fi card, are left alone.
-   - **Puts the adapter back on WinUSB.**
-6. It shows the adapter's driver again. **Done: the adapter is on WinUSB** means it worked: start FPV_Snowcatcher. If it says **Still not on WinUSB**, run Zadig once with the adapter plugged in; with the Wi-Fi driver gone, Windows now keeps WinUSB.
+3. It lists the USB Wi-Fi adapters plugged in. If it can't tell which one is for the app, it asks you to type its number. **Don't choose the adapter the PC gets its internet from:** that one would stop working as Wi-Fi. The script warns you if you pick an adapter that is connected.
+4. It says what it will do, and asks **Go ahead? (y/n)**. Type **y** and press Enter. Anything else changes nothing.
+5. **Done: the adapter is on WinUSB and stays there** means it worked: start FPV_Snowcatcher.
 
-Each run writes **fix-windows-driver.log** next to the script, which is useful to send with a question.
+That covers every USB port, on both USB 2 and USB 3. While it has WinUSB, the adapter doesn't work as Wi-Fi on that PC; `-Remove` undoes it.
 
 | Run it as | What it does |
 |---|---|
-| `fix-windows-driver.cmd` | The fix, as above (asks first) |
-| `fix-windows-driver.cmd -Check` | Only lists the adapter's drivers and the driver packages; changes nothing |
-| `fix-windows-driver.cmd -Restore` | Lets Windows Update download drivers again. The Realtek driver may then come back; running the fix again removes it |
-| `fix-windows-driver.cmd -Id 2357:0116` | The fix for an adapter that isn't in the table in section 2.1, by its USB ID (Find adapters shows it, section 6.4). Name only the adapter for this app, never the one the PC gets its internet from |
-| `fix-windows-driver.cmd -Yes` | The fix without asking first |
+| `fix-windows-driver.cmd` | Sets up WinUSB, as above (asks first) |
+| `fix-windows-driver.cmd -Check` | Only lists the adapters and their drivers; changes nothing |
+| `fix-windows-driver.cmd -Id 2357:0116` | Sets up this adapter, by its USB ID (Find adapters shows it, section 6.4), even if it isn't plugged in |
+| `fix-windows-driver.cmd -Remove` | Undoes it: the adapter is a Wi-Fi adapter again |
+| `fix-windows-driver.cmd -Restore` | Lets Windows Update download drivers again. Only needed if you ran the script from version 0.2 or earlier, which stopped it |
 
-The script is also in the source code, in `packaging\windows\`, and building from source copies it next to the exe.
+Each run writes **fix-windows-driver.log** next to the script, which is useful to send with a question. The script is also in the source code, in `packaging\windows\`, and building from source copies it next to the exe.
 
-#### By Hand
+#### Why Not Zadig or PlayRX's Installer?
 
-The same three steps without the script:
+They install WinUSB too, and if your adapter already works that way there's nothing to change. But the app moves the adapter from USB 2 to USB 3 each time it starts it, and Windows then chooses its driver again. Windows has a Realtek Wi-Fi driver built in that fits some adapters equally well. The newer of two equal drivers wins, and Zadig's is dated 2012, so the Wi-Fi driver comes back however often Zadig is run.
 
-1. **Stop Windows downloading drivers:** Control Panel > System > **Advanced system settings** > Hardware > **Device Installation Settings** > **No**. This applies to every device on the PC: new drivers then come only from installing them yourself.
-2. **Remove the Realtek driver package.** In a command prompt opened with **Run as administrator**, run `pnputil /enum-drivers`. Find the entry whose provider is **Realtek** and whose class is **Net** (the adapter's Wi-Fi driver), note its published name (`oemNN.inf`), and run `pnputil /delete-driver oemNN.inf /uninstall /force`. Leave any Realtek entry that belongs to another device, such as the PC's own Wi-Fi card.
-3. **Run Zadig again** and install WinUSB for the adapter, as above.
+The script's driver has a higher priority, which Windows looks at before the date.
 
-The adapter then stays on WinUSB, and no longer works as a normal Wi-Fi card on that PC.
+#### What the Script Changes
 
-While it has WinUSB, the adapter no longer works as Wi-Fi on that PC. To undo it: **Device Manager >** the adapter **> Uninstall device**, tick to delete the driver, then unplug and replug it.
+- It adds a small driver package that names only your adapter and points to Windows' own WinUSB driver.
+- Windows only accepts signed packages, so it signs it with a one-off certificate made on your PC. Windows trusts that certificate only while the package is installed; then the certificate and its key are deleted.
+- It removes no other driver, and doesn't change Windows Update.
 
 ### 4.4 Getting the Source
 
@@ -291,7 +262,7 @@ The app finds a suitable adapter by itself: first the ones in section 2.1, then 
 | works: in use by this app now | The adapter giving the picture |
 | works: RTL8812BU chip | Can be used. **Use this one** changes to it, and the app looks for it first from then on |
 | cannot be used: … chip | Another chip: it won't work with this app |
-| cannot check: Windows is using its Wi-Fi driver | Windows only. The app can't ask the chip until the adapter has the WinUSB driver. If it is the adapter for this app, not the one the PC gets its internet from, install WinUSB (section 4.3) and press **Search again** |
+| cannot check: Windows is using its Wi-Fi driver | Windows only. The app can't ask the chip until the adapter has the WinUSB driver. If it is the adapter for this app, not the one the PC gets its internet from, close the app and double-click `fix-windows-driver.cmd` (section 4.3) |
 | cannot check: another program is using it | Close that program and press **Search again** |
 
 Checking an adapter only reads its chip's number: nothing in it is changed.
@@ -591,7 +562,7 @@ The program has a few extra commands for checking and testing. Run them in Termi
 | `record MHZ NAME` | Records the raw radio signal (for developers: about 160 MB a second) |
 | `engine-test`, `d3d-test` | Developer tests of the USB stream with and without drawing |
 
-The Windows folder also has double-click versions of some tests: `bench-windows.cmd`, `usb-test-windows.cmd`, `engine-test-windows.cmd` and `window-test-windows.cmd`. Next to the exe, `fix-windows-driver.cmd` keeps the adapter on WinUSB when Windows keeps putting its Wi-Fi driver back (section 4.3).
+The Windows folder also has double-click versions of some tests: `bench-windows.cmd`, `usb-test-windows.cmd`, `engine-test-windows.cmd` and `window-test-windows.cmd`. Next to the exe, `fix-windows-driver.cmd` gives the adapter the WinUSB driver (section 4.3).
 
 ---
 
@@ -615,9 +586,9 @@ The log starts afresh each time the app runs, so copy it before starting the app
 | No adapter found | Section 6.1: close other programs using it, unplug for five seconds, replug into USB 3 |
 | An adapter isn't recognised, or you have two | Settings > Find adapters (section 6.4) |
 | Adapter on USB 2 | Section 6.2: a different USB 3 port, no hub or extension lead |
-| "Windows is using its Wi-Fi driver for the adapter" | Install the WinUSB driver (section 4.3) |
-| "The adapter switched to USB 3, and Windows gave it the Wi-Fi driver again" | Leave it plugged in and run Zadig again (section 4.3, "Then a second time") |
-| The Wi-Fi driver keeps coming back, however often Zadig is run | Double-click `fix-windows-driver.cmd` (section 4.3, "The Driver Fix Script") |
+| "Windows is using its Wi-Fi driver for the adapter" | Close the app and double-click `fix-windows-driver.cmd` (section 4.3) |
+| "The adapter switched to USB 3, and Windows gave it the Wi-Fi driver again" | The same: leave the adapter plugged in, close the app and double-click `fix-windows-driver.cmd` (section 4.3) |
+| The script ends with "That did not work" | Unplug the adapter for five seconds, plug it in and run it again. Still no: send `fix-windows-driver.log` with your question |
 | NO SIGNAL | Check the drone is powered and on the channel shown; press S to find it |
 | Picture breaks into blocks or streaks (Windows) | Section 12 |
 | Picture stalls after a while and does not come back | The drone's transmitter has stopped (section 11): check its battery and lead |
@@ -646,7 +617,6 @@ It also uses:
 
 - The adapter's **Realtek firmware**, `rtw8822b_fw.bin`, from [linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git). It is Realtek's, under its own redistribution licence, not the GPL, so it is downloaded at build time rather than kept in the source code.
 - **OpenH264** (Cisco) for recording, [egui](https://github.com/emilk/egui) for the window and controls, [nusb](https://github.com/kevinmehall/nusb) for USB, and other Rust libraries listed in the source code.
-- [Zadig](https://zadig.akeo.ie) for installing the WinUSB driver on Windows.
 
 FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects above.
 
@@ -659,6 +629,7 @@ FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects a
 - Any RTL8812BU adapter is found by its chip, whatever its USB ID.
 - Find adapters, in the settings: what is plugged in, whether it can be used, choosing one, and adding one by its USB ID.
 - TP-Link Archer T5U Plus tested.
+- On Windows, `fix-windows-driver.cmd` now sets up the WinUSB driver by itself, so that it stays: Zadig is no longer needed.
 - The window stays dark when the computer uses its light appearance, and the settings scroll in a small window.
 
 ### 16.2 Version 0.2

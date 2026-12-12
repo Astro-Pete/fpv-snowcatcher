@@ -5,9 +5,8 @@ Analog 5.8 GHz FPV drone video on a Mac or Windows PC, from an RTL8812BU USB Wi-
 **FPV_Snowcatcher-…-windows-x64.zip** below is ready to run: no Rust or build tools needed.
 
 1. Unzip it, e.g. to `C:\FPV_Snowcatcher`.
-2. Give the adapter the **WinUSB** driver once, with [Zadig](https://zadig.akeo.ie) or by accepting the driver install in [PlayRX](https://github.com/scerstt/PlayRX/releases/tag/v0.9.3.43).
+2. Plug the adapter in and double-click `fix-windows-driver.cmd` in the app's folder, once: it gives the adapter the **WinUSB** driver, showing what it will do and asking first. Don't choose the adapter the PC gets its internet from.
 3. Plug the adapter into a **USB 3** port, power the drone, and double-click `fpv-snowcatcher.exe`. If SmartScreen warns about an unrecognised app: **More info**, then **Run anyway**.
-4. The first time on each port, the app switches the adapter to USB 3, which Windows treats as a new device and gives the Wi-Fi driver again; the app says so. Leave it plugged in, run Zadig again, and start the app again. If Windows keeps putting the Wi-Fi driver back, double-click `fix-windows-driver.cmd` in the app's folder (user guide section 4.3).
 
 Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core from 2013 on, Intel N100). The zip includes `README.txt` and the user guide PDF.
 
@@ -23,8 +22,8 @@ Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core
 
 - **Any RTL8812BU adapter is recognised by its chip**, whatever USB ID its maker gave it.
 - **Find adapters** (in the settings): lists the USB Wi-Fi adapters plugged in and whether each can be used, changes to another one, and can add one by its USB ID. On Windows an adapter still needs the WinUSB driver first.
-- **TP-Link Archer T5U Plus** tested.
-- `fix-windows-driver.cmd -Id 2357:0116` fixes the driver of an adapter the script doesn't list.
+- **TP-Link Archer T5U Plus** tested on Mac and Windows.
+- **No more Zadig on Windows:** `fix-windows-driver.cmd` now sets up the WinUSB driver by itself, for any adapter, so that it stays on every port. Windows has its own Realtek driver for some adapters, which kept replacing Zadig's. It removes nothing, no longer touches Windows Update (`-Restore` turns driver downloads back on if the old script stopped them), and `-Remove` undoes it.
 - The window stays dark when the computer uses its light appearance (text was hard to read), and the settings scroll in a small window.
 
 ### New in 0.2.0

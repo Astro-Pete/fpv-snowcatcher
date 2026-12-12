@@ -1,7 +1,8 @@
 @echo off
-rem Double-click: keeps the adapter on the WinUSB driver when Windows keeps putting its Wi-Fi driver back.
-rem It explains what it will change and asks first; Windows asks for administrator rights.
-rem   fix-windows-driver.cmd -Check     only shows the adapter's driver
-rem   fix-windows-driver.cmd -Id 2357:0116   also an adapter the script does not list (its USB ID)
-rem   fix-windows-driver.cmd -Restore   lets Windows Update download drivers again
+rem Double-click: gives the adapter the WinUSB driver and keeps it there. Zadig is not needed.
+rem It shows what it will do and asks first; Windows asks for administrator rights.
+rem   fix-windows-driver.cmd -Check          only shows the adapters and their drivers
+rem   fix-windows-driver.cmd -Id 2357:0116   this adapter (its USB ID), also if it is not plugged in now
+rem   fix-windows-driver.cmd -Remove         undoes it: the adapter is a Wi-Fi adapter again
+rem   fix-windows-driver.cmd -Restore        lets Windows Update download drivers again (the first version stopped it)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0fix-windows-driver.ps1" %*

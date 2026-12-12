@@ -11,22 +11,12 @@ Getting started
 ---------------
 1. Unzip this folder somewhere simple, e.g. C:\FPV_Snowcatcher. Keep the firmware folder next to the exe.
 
-2. Give the adapter the WinUSB driver (once). Either way works:
-   - Zadig (https://zadig.akeo.ie): plug the adapter into a USB 3 port, run Zadig,
-     Options > List All Devices, pick the adapter (2357 0138 for the T3U Plus),
-     choose WinUSB, click Replace Driver.
-   - Or install PlayRX (https://github.com/scerstt/PlayRX/releases/tag/v0.9.3.43) and accept its
-     driver install.
-   Then once more for USB 3: start fpv-snowcatcher.exe; it switches the adapter to USB 3, which
-   Windows treats as a new device and gives the Wi-Fi driver again, and the app says so. Leave the
-   adapter plugged in, run Zadig again (WinUSB, Replace Driver), and start the app again. Windows
-   remembers it for that port; another port needs the same once more.
-   If Windows keeps putting the Wi-Fi driver back (Windows Update installed a newer Realtek one):
-   double-click fix-windows-driver.cmd in this folder. It shows what it will change and asks first:
-   it stops Windows Update downloading drivers, removes the Realtek package for the adapter, and
-   puts the adapter back on WinUSB (user guide section 4.3).
-   While it has WinUSB the adapter no longer works as Wi-Fi on this PC. To undo: Device Manager >
-   the adapter > Uninstall device (tick delete driver), then replug it.
+2. Give the adapter the WinUSB driver (once): plug the adapter in and double-click
+   fix-windows-driver.cmd in this folder. Windows asks for administrator rights: click Yes.
+   It shows the adapter and what it will do, and asks first. No other program is needed.
+   Don't choose the adapter this PC gets its internet from: with WinUSB it no longer works as
+   Wi-Fi. To undo: "fix-windows-driver.cmd -Remove" in a command prompt here.
+   If the app ever says Windows is using its Wi-Fi driver, close it and run this again.
 
 3. Plug the adapter into a USB 3 port (blue or marked SS; on a desktop or mini PC, a rear port;
    no hub or extension lead), power the drone, and double-click fpv-snowcatcher.exe.

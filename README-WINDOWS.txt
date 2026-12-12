@@ -9,19 +9,10 @@ FPV_Snowcatcher on Windows 10 / 11
      In the installer tick "Desktop development with C++".
    Restart the PC (or at least sign out and in) so Windows finds them.
 
-3. Give the adapter the WinUSB driver (once):
-   - Plug the adapter into a USB 3 port (blue port, or marked SS).
-   - Run Zadig: https://zadig.akeo.ie
-   - Options > List All Devices, pick the 802.11ac adapter (for the T3U Plus, USB ID 2357 0138),
-     choose WinUSB as the target driver, click Replace Driver.
-   - Then once more for USB 3, after building: start the app; it switches the adapter to
-     USB 3, which Windows treats as a new device and gives the Wi-Fi driver again (the app
-     says so). Leave it plugged in, run Zadig again (WinUSB), and start the app again.
-     Windows remembers this for that port; another port needs it once more.
-   - If Windows keeps putting the Wi-Fi driver back: double-click fix-windows-driver.cmd in
-     dist\FPV_Snowcatcher (user guide section 4.3).
-   - Note: while it has WinUSB the adapter no longer works as Wi-Fi on this PC.
-     To undo: Device Manager > the device > Uninstall device (tick delete driver), replug.
+3. Give the adapter the WinUSB driver (once): plug it into a USB 3 port (blue, or marked SS)
+   and double-click  packaging\windows\fix-windows-driver.cmd . It shows what it will do and
+   asks first. Don't choose the adapter this PC gets its internet from. To undo, run it with
+   -Remove (user guide, section 4.3).
 
 4. Build: double-click  build-windows.cmd  in this folder.
    A black window opens and shows the build. The first build takes several minutes.

@@ -32,19 +32,19 @@ pub enum UsbError {
     NotUsable(String, String),
     /// Windows: not a known adapter, and its Wi-Fi driver keeps it from being asked.
     #[error(
-        "no RTL8812BU adapter found. {0} may be one, but Windows is using its Wi-Fi driver. If it is the adapter for this app (not the one this PC gets its internet from), give it the WinUSB driver with Zadig (user guide, section 4.3)"
+        "no RTL8812BU adapter found. {0} may be one, but Windows is using its Wi-Fi driver. If it is the adapter for this app (not the one this PC gets its internet from), give it the WinUSB driver: close this app and double-click fix-windows-driver.cmd in its folder (user guide, section 4.3)"
     )]
     MaybeWrongDriver(String),
     #[error("adapter in use by another program ({0})")]
     Busy(String),
     #[error(
-        "Windows is using its Wi-Fi driver for the adapter: give it the WinUSB driver with Zadig (user guide, section 4.3)"
+        "Windows is using its Wi-Fi driver for the adapter. Close this app and double-click fix-windows-driver.cmd in its folder: it gives the adapter the WinUSB driver (user guide, section 4.3)"
     )]
     WrongDriver,
     /// After the USB 3 switch: the adapter comes back as a new device (USB 3 is a different port to Windows), and
-    /// Windows gives that its Wi-Fi driver, so WinUSB is needed once more, for the USB 3 device.
+    /// Windows chooses its driver again, by date if two match equally well: Zadig's (2012) loses to its Wi-Fi driver.
     #[error(
-        "the adapter switched to USB 3, and Windows gave it the Wi-Fi driver again (to Windows, the adapter on USB 3 is a new device). Leave it plugged in, run Zadig again and install WinUSB for it (Options > List All Devices). That is needed once for each USB port; if Windows keeps putting the Wi-Fi driver back, run fix-windows-driver.cmd in the app's folder."
+        "the adapter switched to USB 3, and Windows gave it the Wi-Fi driver again (it prefers it to Zadig's). Leave the adapter plugged in, close this app and double-click fix-windows-driver.cmd in its folder: that makes WinUSB stay (user guide, section 4.3)"
     )]
     WrongDriverUsb3,
     #[error("USB: {0}")]

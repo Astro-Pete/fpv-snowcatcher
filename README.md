@@ -70,7 +70,7 @@ WinUSB driver, USB 3, every feature and troubleshooting.
   | Adapter | USB ID | |
   |---|---|---|
   | TP-Link Archer T3U Plus | 2357:0138 | tested with this app on Mac and Windows |
-  | TP-Link Archer T5U Plus | 2357:0116 | tested with this app on Mac |
+  | TP-Link Archer T5U Plus | 2357:0116 | tested with this app on Mac and Windows |
   | TP-Link Archer T4U v3 | 2357:0115 | used by the upstream projects |
   | TP-Link Archer T3U | 2357:012d | used by the upstream projects |
   | Other RTL8812BU adapters | 0bda:b812 | Realtek's own ID |
@@ -91,19 +91,11 @@ Want to check your adapter first? The [kepyur web app](https://gilankpam.github.
 1. Download **FPV_Snowcatcher-…-windows-x64.zip** from the
    [latest release](https://github.com/Astro-Pete/fpv-snowcatcher/releases/latest) and unzip it, e.g. to
    `C:\FPV_Snowcatcher`.
-2. Give the adapter the **WinUSB** driver, once. Either:
-   - use [Zadig](https://zadig.akeo.ie): Options > List All Devices, pick the adapter (2357 0138 for the T3U Plus),
-     choose WinUSB, Replace Driver; or
-   - accept the driver install when installing [PlayRX](https://github.com/scerstt/PlayRX/releases/tag/v0.9.3.43).
-
-   While it has WinUSB the adapter no longer works as Wi-Fi on that PC (undo it in Device Manager).
+2. Give the adapter the **WinUSB** driver, once: plug it in and double-click `fix-windows-driver.cmd` in the app's
+   folder. It shows the adapter and what it will do, and asks first; no other program is needed. Don't choose the
+   adapter the PC gets its internet from: with WinUSB it no longer works as Wi-Fi (`-Remove` undoes it).
 3. Plug the adapter into a **USB 3** port, power the drone and double-click `fpv-snowcatcher.exe`. If SmartScreen
    warns about an unrecognised app: **More info**, then **Run anyway**.
-4. **The first time on each port,** the app switches the adapter to USB 3. Windows sees that as a new device and
-   gives it the Wi-Fi driver again, and the app says so. Leave the adapter plugged in, run Zadig again (WinUSB), and
-   start the app again. Windows remembers this for that port. If Windows keeps putting the Wi-Fi driver back, see
-   the user guide, section 4.3: double-click `fix-windows-driver.cmd` in the app's folder (it turns off automatic
-   driver downloads, removes the Realtek driver package and puts the adapter back on WinUSB, asking first).
 
 ### macOS: ready-made download
 

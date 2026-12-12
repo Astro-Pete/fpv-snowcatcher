@@ -1,0 +1,25 @@
+# Tests the Windows driver script (packaging/windows/fix-windows-driver.ps1) with a stand-in adapter.
+# Runs when the script changes, and by hand. It publishes nothing.
+name: Driver script test
+
+on:
+  push:
+    paths: ["packaging/windows/*fix-windows-driver*", ".github/workflows/driver-script.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        shell: powershell
+        run: ./packaging/windows/test-fix-windows-driver.ps1 -ThrowawayMachine

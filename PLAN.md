@@ -262,11 +262,23 @@ Actions from a `v*` tag. Tested on an M-series Mac, a Ryzen 7 mini PC (Windows 1
 GTX 1060 (Windows 10).
 
 Added since v0.2.0: adapters recognised by their chip (`rtl8822b::identify`: SYS_CFG2 = 0x0a), the Find adapters
-window, and adding an adapter by USB ID. Tested on the Mac with a T5U Plus hidden from the known list. Not yet run on
-Windows, nor with a second adapter or another chip plugged in.
+window, and adding an adapter by USB ID. Tested on the Mac with a T5U Plus hidden from the known list. On Windows 10 and the Mac with
+both TP-Link adapters, switching between them on the Mac. Not yet tried with another chip plugged in.
+Windows driver: `fix-windows-driver` makes its own WinUSB package with a better feature score, because Windows' built-in
+netrtwlanu.inf (2019) ties with Zadig's (2012) and wins by date.
 
 To do in a later update (none are needed now):
 
+- **Next version: MediaTek MT7921AU adapters** (0e8d:7961, many Wi-Fi 6 sticks), once there is one to test with.
+  By the projects' own documentation (not tested here) it streams 14-bit IQ continuously over USB 3: up to 80 MS/s,
+  or 40 MS/s from both aerials, tuning 5005-5995 MHz.
+  - Start from Kismet's userspace driver (github.com/kismetwireless/userspace-wifi, `SDR.md`; macOS and Linux, no
+    kernel driver) and Mtk79ICAP (github.com/MtkWifiRev/Mtk79ICAP), which found the capture path and patches the
+    firmware as it loads. Check their licences and the firmware's before using any of it.
+  - First step: a clean 40 MS/s recording at 5.8 GHz on the Mac, put through the existing decoder.
+  - Then a second receiver type beside `rtl8822b` (bring-up, tuning, gain, streaming); the decoder, DVR and window
+    stay as they are. Windows is the least certain part: no one has published it, and it would go through WinUSB.
+  - Not suitable: MT7925 (snapshots with gaps), MT7612U (no IQ path).
 - **Keep the previous session's log.** Each start replaces `fpv-snowcatcher.log`, so opening the app again loses
   the log of a test session. Rename the old one to `fpv-snowcatcher.previous.log` at start-up.
 - **Still weave on slower PCs.** It pushed the i7's decoding to 101% of real time and froze the picture now and then,
