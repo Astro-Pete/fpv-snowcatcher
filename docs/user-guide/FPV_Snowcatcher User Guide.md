@@ -2,8 +2,9 @@
 File: FPV_Snowcatcher User Guide.md
 Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_user_guide_pdf.py builds it)
 Created: 2026-12-11 15:20 (UTC)
-Last modified: 2026-12-11 22:50 (UTC)
+Last modified: 2026-12-12 10:51 (UTC)
 Change log:
+  2026-12-12 10:51 - Find adapters and adding a USB ID (6.4); T5U Plus; probe's new output; fix script's -Id
   2026-12-11 22:50 - Still weave off by default (it froze the picture now and then on an older PC)
   2026-12-11 22:15 - Still weave (7.5 and 7.13)
   2026-12-11 21:50 - Clean OSD colour (7.5 and 7.12)
@@ -48,16 +49,17 @@ FPV_Snowcatcher is open source (GPL-2.0-only). It is a Rust port of several open
 
 ### 2.1 The Adapter
 
-An adapter with the **Realtek RTL8812BU** chip. These are known to work:
+Any adapter with the **Realtek RTL8812BU** chip. The app asks each adapter's chip what it is, so one that isn't in this table is found too (section 6.4). These are known to work:
 
 | Adapter | USB ID | Notes |
 |---|---|---|
 | TP-Link Archer T3U Plus | 2357:0138 | Tested with this app (Mac and Windows) |
+| TP-Link Archer T5U Plus | 2357:0116 | Tested with this app (Mac) |
 | TP-Link Archer T4U v3 | 2357:0115 | Used by the upstream projects |
 | TP-Link Archer T3U | 2357:012d | Used by the upstream projects |
 | Other RTL8812BU adapters | 0bda:b812 | Realtek's own ID |
 
-**RTL8812AU adapters do not work** (a different chip, despite the similar name). Fit both of the adapter's aerials.
+**RTL8812AU, RTL8812CU and RTL8812EU adapters do not work** (different chips, despite the similar names). Fit both of the adapter's aerials.
 
 ### 2.2 The Computer
 
@@ -136,7 +138,7 @@ Windows normally gives the adapter its Wi-Fi driver. FPV_Snowcatcher needs the g
 1. Plug the adapter into a USB 3 port.
 2. Download and run [Zadig](https://zadig.akeo.ie).
 3. Choose **Options > List All Devices**.
-4. Pick the adapter (it shows as an 802.11ac device; for the T3U Plus the USB ID is **2357 0138**).
+4. Pick the adapter (it shows as an 802.11ac device; for the T3U Plus the USB ID is **2357 0138**, for the T5U Plus **2357 0116**). **Make sure it is not the adapter the PC gets its internet from:** that one would stop working as Wi-Fi.
 5. Choose **WinUSB** as the target driver and click **Replace Driver**.
 
 **Then a second time, for USB 3.** A freshly plugged-in adapter starts on USB 2, and the app switches it to USB 3 when it starts. To Windows, the adapter on USB 3 is a new device, and Windows gives it the Wi-Fi driver again. So the first time on each PC:
@@ -172,6 +174,7 @@ Each run writes **fix-windows-driver.log** next to the script, which is useful t
 | `fix-windows-driver.cmd` | The fix, as above (asks first) |
 | `fix-windows-driver.cmd -Check` | Only lists the adapter's drivers and the driver packages; changes nothing |
 | `fix-windows-driver.cmd -Restore` | Lets Windows Update download drivers again. The Realtek driver may then come back; running the fix again removes it |
+| `fix-windows-driver.cmd -Id 2357:0116` | The fix for an adapter that isn't in the table in section 2.1, by its USB ID (Find adapters shows it, section 6.4). Name only the adapter for this app, never the one the PC gets its internet from |
 | `fix-windows-driver.cmd -Yes` | The fix without asking first |
 
 The script is also in the source code, in `packaging\windows\`, and building from source copies it next to the exe.
@@ -257,6 +260,7 @@ The adapter streams about 320 MB a second, which only **USB 3** can carry. Every
 2. Close anything else that may be using it: PlayRX, a browser tab with the kepyur web app, or another copy of FPV_Snowcatcher. A program holding the adapter makes the app report it as **in use by another program**.
 3. **Unplug the adapter, wait about five seconds, and plug it back in**, into a USB 3 port.
 4. Start the app again.
+5. Still not found: open **Find adapters** (section 6.4) to see what is plugged in and whether it can be used.
 
 ### 6.2 If the App Says the Adapter Is on USB 2
 
@@ -267,7 +271,7 @@ The message reads: *the adapter is on USB 2 and did not switch to USB 3*. The ad
 
 ### 6.3 Checking the Connection Yourself
 
-The `probe` command lists the adapters it finds and the USB link each is on:
+The `probe` command lists the USB Wi-Fi adapters plugged in, the USB link each is on, and whether it can be used:
 
 | System | Command |
 |---|---|
@@ -277,6 +281,29 @@ The `probe` command lists the adapters it finds and the USB link each is on:
 On Windows, a command's output goes into the command prompt it was typed in, and can appear after the prompt's next line: press Enter for a fresh prompt.
 
 Straight after plugging in, `probe` shows **USB 2**: that is the adapter's starting mode, and the app switches it when it starts. If the app later still reports USB 2, use another port (section 6.2).
+
+### 6.4 Find Adapters, and Adding One by Its USB ID
+
+The app finds a suitable adapter by itself: first the ones in section 2.1, then any other USB Wi-Fi adapter whose chip is an RTL8812BU. To see what it found, or to choose between adapters, open **Settings (O) > Find adapters…**. It lists each USB Wi-Fi adapter plugged in, with its USB ID and one of these:
+
+| It says | Meaning |
+|---|---|
+| works: in use by this app now | The adapter giving the picture |
+| works: RTL8812BU chip | Can be used. **Use this one** changes to it, and the app looks for it first from then on |
+| cannot be used: … chip | Another chip: it won't work with this app |
+| cannot check: Windows is using its Wi-Fi driver | Windows only. The app can't ask the chip until the adapter has the WinUSB driver. If it is the adapter for this app, not the one the PC gets its internet from, install WinUSB (section 4.3) and press **Search again** |
+| cannot check: another program is using it | Close that program and press **Search again** |
+
+Checking an adapter only reads its chip's number: nothing in it is changed.
+
+**Adding an adapter by its USB ID.** This is only needed if the search misses the adapter. Type or paste its ID in the box and press **Add**. It takes the ID as either system shows it, such as `2357:0116` or `VID_2357&PID_0116`. The app then looks for that adapter first, and still checks its chip before using it. **Remove** takes it off the list.
+
+| System | Where the ID is |
+|---|---|
+| Mac | Hold Option and choose **Apple menu > System Information**, then **USB**: the Vendor ID and Product ID |
+| Windows | **Device Manager >** the adapter **> Properties > Details > Hardware Ids** |
+
+Adding an ID doesn't replace the WinUSB driver on Windows: every adapter needs that there. A Mac needs no driver.
 
 ---
 
@@ -362,6 +389,7 @@ Click **⚙ Settings** in the control bar, or press **O**. Changes take effect a
 | Still weave | With smooth lines: full detail from top to bottom where nothing moves (section 7.13). Off by default |
 | Gain | The receiver's gain, 0–48 dB (30 by default). Lower it if a quad very close by gives a torn or noisy picture; raise it for more range. The picture returns about a tenth of a second after a change |
 | Antennas | Both (the default), or the 1st or 2nd alone (section 7.7) |
+| Adapter | The adapter in use, and **Find adapters…** (section 6.4) |
 | Signal alarm | Beep when the signal gets weak, and the level it sounds at (section 7.10) |
 | Auto-record | Section 10.4 |
 | Pre-record | Section 10.5 |
@@ -555,7 +583,7 @@ The program has a few extra commands for checking and testing. Run them in Termi
 | Command | What it does |
 |---|---|
 | `live [CHANNEL]` | The live view (what double-clicking starts). Options: `--fullscreen`, `--gain-db N` (default 30), `--no-vsync` (lowest delay, the picture may tear) |
-| `probe` | Lists the adapters found and the USB link each is on |
+| `probe` | Lists the USB Wi-Fi adapters plugged in, the USB link each is on and whether it can be used |
 | `channels` | Lists the bands and channels |
 | `scan` | Scans the band and lists the channels with a signal, with no window |
 | `bench` | The decoder speed test (section 4.6) |
@@ -573,7 +601,7 @@ The Windows folder also has double-click versions of some tests: `bench-windows.
 
 | | Mac | Windows |
 |---|---|---|
-| Settings (folder, quality, channel, picture, decoding, gain, auto-record, pre-record) | `~/Library/Application Support/FPV_Snowcatcher/settings.json` | `%APPDATA%\FPV_Snowcatcher\config\settings.json` |
+| Settings (folder, quality, channel, picture, decoding, gain, auto-record, pre-record, added adapter IDs) | `~/Library/Application Support/FPV_Snowcatcher/settings.json` | `%APPDATA%\FPV_Snowcatcher\config\settings.json` |
 | Log file | `~/Library/Application Support/FPV_Snowcatcher/fpv-snowcatcher.log` | `fpv-snowcatcher.log` next to the exe |
 | Driver fix log | | `fix-windows-driver.log` next to the exe |
 | Recordings | Movies/FPV DVR, or the folder you chose | Videos\FPV DVR, or the folder you chose |
@@ -585,6 +613,7 @@ The log starts afresh each time the app runs, so copy it before starting the app
 | Problem | What to do |
 |---|---|
 | No adapter found | Section 6.1: close other programs using it, unplug for five seconds, replug into USB 3 |
+| An adapter isn't recognised, or you have two | Settings > Find adapters (section 6.4) |
 | Adapter on USB 2 | Section 6.2: a different USB 3 port, no hub or extension lead |
 | "Windows is using its Wi-Fi driver for the adapter" | Install the WinUSB driver (section 4.3) |
 | "The adapter switched to USB 3, and Windows gave it the Wi-Fi driver again" | Leave it plugged in and run Zadig again (section 4.3, "Then a second time") |
@@ -625,7 +654,14 @@ FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects a
 
 ## 16. Change History
 
-### 16.1 Version 0.2
+### 16.1 Since Version 0.2
+
+- Any RTL8812BU adapter is found by its chip, whatever its USB ID.
+- Find adapters, in the settings: what is plugged in, whether it can be used, choosing one, and adding one by its USB ID.
+- TP-Link Archer T5U Plus tested.
+- The window stays dark when the computer uses its light appearance, and the settings scroll in a small window.
+
+### 16.2 Version 0.2
 
 - Picture adjustments (brightness, contrast, saturation) and black and white (C), applied to the window, recordings and screenshots alike.
 - Screenshots as PNG or JPG (P).
@@ -639,7 +675,7 @@ FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects a
 - Still weave: full detail from top to bottom on OSD text and anything else holding still.
 - The display and the computer stay awake while there is a picture.
 
-### 16.2 Version 0.1
+### 16.3 Version 0.1
 
 - First release: live view with line-by-line display, PAL and NTSC, colour.
 - DVR recording to H.264 MP4 at three qualities, to any folder or drive.

@@ -24,7 +24,8 @@ Getting started
 
 If the adapter is not found, or the app says it is on USB 2: close anything else using it
 (a kepyur browser tab, PlayRX), unplug it for five seconds, plug it into a USB 3 port and start
-the app again.
+the app again. Any adapter with an RTL8812BU chip works: Settings (O) > Find adapters shows what
+is plugged in and whether it can be used, and can add one by its USB ID (user guide section 6.4).
 
 Keys: R record, S scan, A auto tune, F full screen, H hide controls, Up/Down channel,
 Left/Right band, Q quit. Recordings go to Movies/FPV DVR unless you choose another folder.

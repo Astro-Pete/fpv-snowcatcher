@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use fpv_dsp::channels::{Band, Channel};
 use rtl8822b::adapters::LinkSpeed;
 
+mod adapters;
 mod awake;
 mod live;
 mod meter;
@@ -221,6 +222,7 @@ fn run() -> Result<()> {
         seconds: None,
         no_video: false,
     });
+    settings::Settings::load().apply_adapter_ids();
     match command {
         Command::Probe => probe(),
         Command::Bringup { stage, channel, bw } => {
@@ -742,35 +744,27 @@ fn bench(seconds: f64, lost_pct: f64) -> Result<()> {
 }
 
 fn probe() -> Result<()> {
-    let found = rtl8822b::find_adapters()?;
+    let found = rtl8822b::check_all()?;
     if found.is_empty() {
-        println!("No RTL8812BU adapter found.");
-        println!("Supported IDs:");
+        println!("No USB Wi-Fi adapter found. Any adapter with an RTL8812BU chip works, such as:");
         for a in rtl8822b::SUPPORTED_ADAPTERS {
-            let note = if a.tested { "" } else { " (untested)" };
-            println!(
-                "  {:04x}:{:04x}  {}{note}",
-                a.vendor_id, a.product_id, a.name
-            );
+            println!("  {:04x}:{:04x}  {}", a.vendor_id, a.product_id, a.name);
         }
         return Ok(());
     }
-    for f in &found {
-        let port: Vec<String> = f.port_chain.iter().map(u8::to_string).collect();
+    for c in &found {
         println!(
-            "{:04x}:{:04x}  {}  bus {} port {}  {}",
-            f.adapter.vendor_id,
-            f.adapter.product_id,
-            f.product_string.as_deref().unwrap_or(f.adapter.name),
-            f.bus_id,
-            port.join("."),
-            match f.speed {
-                LinkSpeed::Usb3 => "USB 3: good for 40 MS/s video",
-                LinkSpeed::Usb2OrSlower =>
-                    "USB 2: too slow for video. Use a USB 3 port (the adapter starts on USB 2 after plugging in; the driver will switch it)",
-                LinkSpeed::Unknown => "link speed unknown",
+            "{:04x}:{:04x}  {}  ({})",
+            c.vendor_id,
+            c.product_id,
+            c.name,
+            match c.speed {
+                LinkSpeed::Usb3 => "USB 3",
+                LinkSpeed::Usb2OrSlower => "USB 2",
+                LinkSpeed::Unknown => "USB speed unknown",
             }
         );
+        println!("  {}", adapters::verdict_text(c).0);
     }
     Ok(())
 }

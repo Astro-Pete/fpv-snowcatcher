@@ -247,6 +247,8 @@ struct Shared {
     scan: AtomicU8,
     /// 0: none, else a new gain in dB + 1.
     gain: AtomicU32,
+    /// Close the adapter and look for one again (the user chose another).
+    reopen: AtomicBool,
     /// The decoder's switches, and a count of changes the decode thread compares with what it applied.
     opts: Mutex<DecodeOpts>,
     opts_ver: AtomicU32,
@@ -270,6 +272,7 @@ impl Live {
             retune: AtomicU32::new(0),
             scan: AtomicU8::new(0),
             gain: AtomicU32::new(0),
+            reopen: AtomicBool::new(false),
             opts: Mutex::new(DecodeOpts::of(&cfg.decoder)),
             opts_ver: AtomicU32::new(0),
             repair: AtomicBool::new(cfg.decoder.repair),
@@ -325,6 +328,11 @@ impl Live {
     /// A new fixed gain (the stream restarts with it: a picture again in ~0.1 s).
     pub fn set_gain(&self, gain_db: u32) {
         self.shared.gain.store(gain_db + 1, Ordering::Relaxed);
+    }
+
+    /// Closes the adapter and opens one again: the first choice may have changed (`rtl8822b::set_user_ids`).
+    pub fn reopen(&self) {
+        self.shared.reopen.store(true, Ordering::Relaxed);
     }
 
     /// Which antenna, or both combined, from the next block on.
@@ -574,6 +582,9 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
             tx_mhz = r;
             watch = Watch::new();
         }
+        if shared.reopen.swap(false, Ordering::Relaxed) {
+            watch = Watch::new();
+        }
         let mut centre = centre_for(tx_mhz);
         {
             let mut s = shared.status.lock().unwrap();
@@ -644,6 +655,7 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
                         || shared.retune.load(Ordering::Relaxed) != 0
                         || shared.scan.load(Ordering::Relaxed) != 0
                         || shared.gain.load(Ordering::Relaxed) != 0
+                        || shared.reopen.load(Ordering::Relaxed)
                     {
                         return false;
                     }
@@ -701,6 +713,11 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
                         "not reachable"
                     }
                 );
+                break;
+            }
+            if shared.reopen.load(Ordering::Relaxed) {
+                log::info!("opening the adapter again (another was chosen)");
+                set_state(shared, RadioState::Restarting("changing adapter".into()));
                 break;
             }
             if let Some(r) = recover {
@@ -818,6 +835,7 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
                 while !shared.stop.load(Ordering::Relaxed)
                     && shared.retune.load(Ordering::Relaxed) == 0
                     && shared.scan.load(Ordering::Relaxed) == 0
+                    && !shared.reopen.load(Ordering::Relaxed)
                 {
                     std::thread::sleep(Duration::from_millis(50));
                 }

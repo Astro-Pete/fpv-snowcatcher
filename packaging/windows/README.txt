@@ -38,6 +38,8 @@ If the adapter is not found, or the app says it is on USB 2: close anything else
 (PlayRX, a kepyur browser tab), unplug it for five seconds, plug it into a USB 3 port and start
 the app again. "fpv-snowcatcher.exe probe" in a command prompt here lists the adapters found
 (its output can appear after the next prompt line: press Enter for a fresh prompt).
+Any adapter with an RTL8812BU chip works: Settings (O) > Find adapters shows what is plugged in
+and whether it can be used, and can add one by its USB ID (user guide section 6.4).
 
 The processor must support AVX2 (every AMD Ryzen, Intel Core from 2013 on, Intel N100).
 "fpv-snowcatcher.exe bench" tests the decoding speed: the live app needs about 1.3x or more.

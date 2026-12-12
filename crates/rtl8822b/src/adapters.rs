@@ -9,7 +9,7 @@ pub struct SupportedAdapter {
     pub vendor_id: u16,
     pub product_id: u16,
     pub name: &'static str,
-    /// Confirmed working by an upstream project.
+    /// Confirmed working, by an upstream project or with this app.
     pub tested: bool,
 }
 
@@ -36,7 +36,14 @@ pub const SUPPORTED_ADAPTERS: &[SupportedAdapter] = &[
         vendor_id: 0x2357,
         product_id: 0x0138,
         name: "TP-Link Archer T3U Plus",
-        tested: false,
+        tested: true,
+    },
+    // two separate external antennas; chip id 0x0a, same cut as the T3U Plus
+    SupportedAdapter {
+        vendor_id: 0x2357,
+        product_id: 0x0116,
+        name: "TP-Link Archer T5U Plus",
+        tested: true,
     },
 ];
 
@@ -53,39 +60,6 @@ pub enum LinkSpeed {
     Usb2OrSlower,
     Usb3,
     Unknown,
-}
-
-/// An adapter found on the bus.
-#[derive(Debug, Clone)]
-pub struct FoundAdapter {
-    pub adapter: &'static SupportedAdapter,
-    pub bus_id: String,
-    pub port_chain: Vec<u8>,
-    pub speed: LinkSpeed,
-    pub product_string: Option<String>,
-}
-
-/// List connected RTL8812BU adapters.
-pub fn find_adapters() -> Result<Vec<FoundAdapter>, nusb::Error> {
-    use nusb::MaybeFuture;
-    let devices = nusb::list_devices().wait()?;
-    Ok(devices
-        .filter_map(|d| {
-            let adapter = lookup(d.vendor_id(), d.product_id())?;
-            let speed = match d.speed() {
-                Some(nusb::Speed::Super | nusb::Speed::SuperPlus) => LinkSpeed::Usb3,
-                Some(_) => LinkSpeed::Usb2OrSlower,
-                None => LinkSpeed::Unknown,
-            };
-            Some(FoundAdapter {
-                adapter,
-                bus_id: d.bus_id().to_string(),
-                port_chain: d.port_chain().to_vec(),
-                speed,
-                product_string: d.product_string().map(str::to_string),
-            })
-        })
-        .collect())
 }
 
 #[cfg(test)]

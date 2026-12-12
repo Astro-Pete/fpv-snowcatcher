@@ -81,6 +81,8 @@ pub struct Settings {
     /// Seconds of picture before the record button kept in the recording (0: off).
     pub preroll_secs: u32,
     pub shot_format: ShotFormat,
+    /// The user's own adapter IDs ("2357:0116"), first choice first (Find adapters).
+    pub adapter_ids: Vec<String>,
 }
 
 impl Default for Settings {
@@ -105,6 +107,7 @@ impl Default for Settings {
             auto_record: false,
             preroll_secs: 0,
             shot_format: ShotFormat::Png,
+            adapter_ids: Vec::new(),
         }
     }
 }
@@ -127,6 +130,16 @@ fn file() -> Option<PathBuf> {
 }
 
 impl Settings {
+    /// Tells the driver the user's adapter IDs.
+    pub fn apply_adapter_ids(&self) {
+        rtl8822b::set_user_ids(
+            self.adapter_ids
+                .iter()
+                .filter_map(|s| rtl8822b::parse_id(s))
+                .collect(),
+        );
+    }
+
     pub fn load() -> Settings {
         file()
             .and_then(|f| std::fs::read(f).ok())

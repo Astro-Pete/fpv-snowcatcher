@@ -12,7 +12,7 @@ FPV_Snowcatcher on Windows 10 / 11
 3. Give the adapter the WinUSB driver (once):
    - Plug the adapter into a USB 3 port (blue port, or marked SS).
    - Run Zadig: https://zadig.akeo.ie
-   - Options > List All Devices, pick the 802.11ac adapter (USB ID 2357 0138),
+   - Options > List All Devices, pick the 802.11ac adapter (for the T3U Plus, USB ID 2357 0138),
      choose WinUSB as the target driver, click Replace Driver.
    - Then once more for USB 3, after building: start the app; it switches the adapter to
      USB 3, which Windows treats as a new device and gives the Wi-Fi driver again (the app

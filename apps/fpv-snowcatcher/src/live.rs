@@ -108,6 +108,7 @@ struct App {
     settings_open: bool,
     /// The spectrum panel, and whether it shows the whole band (from the last scan) instead of the live view.
     spectrum_open: bool,
+    adapters: crate::adapters::AdaptersWindow,
     spectrum_band: bool,
     meter: Meter,
     auto: Auto,
@@ -262,6 +263,8 @@ fn run_eframe(viewport: egui::ViewportBuilder, init: Init) -> Result<()> {
 
 /// Starts the radio and builds the app; `ctx` is asked to repaint as picture rows come.
 fn make_app(ctx: egui::Context, i: Init) -> App {
+    // dark whatever the system uses: the panels are drawn over the picture, on black
+    ctx.set_theme(egui::Theme::Dark);
     let Init {
         settings,
         channel,
@@ -343,6 +346,7 @@ fn make_app(ctx: egui::Context, i: Init) -> App {
         settings,
         settings_open: false,
         spectrum_open: false,
+        adapters: Default::default(),
         spectrum_band: false,
         meter: Meter::default(),
         auto: Auto::default(),
@@ -835,6 +839,7 @@ impl App {
         let mut open = self.settings_open;
         let recording = self.recording();
         let (mut pic, mut dec, mut gain) = (false, false, None);
+        let mut close = false;
         egui::Window::new("Settings")
             .open(&mut open)
             .collapsible(false)
@@ -847,6 +852,10 @@ impl App {
                     .inner_margin(12),
             )
             .show(ctx, |ui| {
+                // (taller than a small window: it scrolls, above the control bar)
+                let room = (ctx.content_rect().height() - 175.0).max(150.0);
+                egui::ScrollArea::vertical().max_height(room)
+.min_scrolled_height(room).show(ui, |ui| {
                 let s = &mut self.settings;
                 ui.heading("Picture");
                 egui::Grid::new("picture").num_columns(2).show(ui, |ui| {
@@ -936,6 +945,18 @@ impl App {
                     self.settings.save();
                 }
                 ui.separator();
+                ui.heading("Adapter");
+                ui.horizontal(|ui| {
+                    ui.label(rtl8822b::in_use().map_or("None in use".to_string(), |u| u.name));
+                    if ui
+                        .button("Find adapters…")
+                        .on_hover_text("See which plugged-in USB Wi-Fi adapters work with this app, choose one, or add one by its USB ID")
+                        .clicked()
+                    {
+                        self.adapters.show_and_search();
+                        close = true; // (they would overlap)
+                    }
+                });
                 ui.separator();
                 ui.heading("Signal alarm");
                 let s = &mut self.settings;
@@ -1002,6 +1023,7 @@ impl App {
                         self.restart_recorder();
                     }
                 }
+                });
             });
         if pic {
             self.adjust_changed();
@@ -1024,7 +1046,7 @@ impl App {
         if !open {
             self.settings.save(); // (the screenshot format)
         }
-        self.settings_open = open;
+        self.settings_open = open && !close;
     }
 
     /// The scan panel: every channel by band, coloured by what is there; click to tune.
@@ -1152,13 +1174,16 @@ impl fpv_d3d::FrameApp for App {
 
 impl App {
     fn frame_logic(&mut self, ctx: &egui::Context) {
+        // the single-key controls, but not while an adapter ID is being typed
+        let typing = self.adapters.typing();
+        let key = |i: &egui::InputState, k: Key| !typing && i.key_pressed(k);
         let (c, o, shot, g, m) = ctx.input(|i| {
             (
-                i.key_pressed(Key::C),
-                i.key_pressed(Key::O),
-                i.key_pressed(Key::P),
-                i.key_pressed(Key::G),
-                i.key_pressed(Key::M),
+                key(i, Key::C),
+                key(i, Key::O),
+                key(i, Key::P),
+                key(i, Key::G),
+                key(i, Key::M),
             )
         });
         if g {
@@ -1188,20 +1213,22 @@ impl App {
         }
         let (f, esc, h, up, down, left, right, q, r, s, a) = ctx.input(|i| {
             (
-                i.key_pressed(Key::F) || i.key_pressed(Key::F11),
+                key(i, Key::F) || key(i, Key::F11),
                 i.key_pressed(Key::Escape),
-                i.key_pressed(Key::H),
-                i.key_pressed(Key::ArrowUp),
-                i.key_pressed(Key::ArrowDown),
-                i.key_pressed(Key::ArrowLeft),
-                i.key_pressed(Key::ArrowRight),
-                i.key_pressed(Key::Q),
-                i.key_pressed(Key::R),
-                i.key_pressed(Key::S),
-                i.key_pressed(Key::A),
+                key(i, Key::H),
+                key(i, Key::ArrowUp),
+                key(i, Key::ArrowDown),
+                key(i, Key::ArrowLeft),
+                key(i, Key::ArrowRight),
+                key(i, Key::Q),
+                key(i, Key::R),
+                key(i, Key::S),
+                key(i, Key::A),
             )
         });
-        if esc && self.settings_open {
+        if esc && self.adapters.open {
+            self.adapters.open = false;
+        } else if esc && self.settings_open {
             self.settings_open = false;
         } else if esc && self.spectrum_open {
             self.spectrum_open = false;
@@ -1555,6 +1582,18 @@ impl App {
         }
         if self.overlay {
             self.control_bar(&ctx, scanning);
+        }
+        if self.adapters.open {
+            let busy = self.recording();
+            let asked = self.adapters.ui(&ctx, &self.settings.adapter_ids, busy);
+            if let Some(ids) = asked.ids {
+                self.settings.adapter_ids = ids;
+                self.settings.apply_adapter_ids();
+                self.settings.save();
+            }
+            if asked.reopen {
+                self.live.reopen();
+            }
         }
         if self.settings_open {
             self.settings_panel(&ctx);

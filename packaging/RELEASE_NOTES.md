@@ -19,6 +19,14 @@ Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core
 2. Open it once. The app isn't notarized by Apple (it's free software without an Apple developer account), so macOS blocks it the first time: click **Done**, then go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. Only needed once.
 3. Plug the adapter into a USB 3 or USB-C port and power the drone. If macOS asks to allow the accessory to connect, click **Allow**.
 
+### New since 0.2.0
+
+- **Any RTL8812BU adapter is recognised by its chip**, whatever USB ID its maker gave it.
+- **Find adapters** (in the settings): lists the USB Wi-Fi adapters plugged in and whether each can be used, changes to another one, and can add one by its USB ID. On Windows an adapter still needs the WinUSB driver first.
+- **TP-Link Archer T5U Plus** tested.
+- `fix-windows-driver.cmd -Id 2357:0116` fixes the driver of an adapter the script doesn't list.
+- The window stays dark when the computer uses its light appearance (text was hard to read), and the settings scroll in a small window.
+
 ### New in 0.2.0
 
 - **Settings panel** (⚙ or O): brightness, contrast, saturation, black and white (C), smooth or sharp scaling, sparkle repair, adaptive comb, smooth lines and the gain, all changed while the picture runs and remembered.

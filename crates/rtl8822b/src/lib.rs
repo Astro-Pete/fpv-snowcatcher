@@ -15,13 +15,17 @@ pub mod device;
 pub mod efuse;
 pub mod fw;
 pub mod hal;
+pub mod identify;
 pub mod iqk;
 pub mod mac;
 pub mod power;
 pub mod tables;
 pub mod usb;
 
-pub use adapters::{FoundAdapter, SUPPORTED_ADAPTERS, SupportedAdapter, find_adapters, lookup};
+pub use adapters::{SUPPORTED_ADAPTERS, SupportedAdapter, lookup};
 pub use chip::{Chip, Error};
 pub use device::{Device, Stage};
+pub use identify::{
+    Candidate, InUse, Verdict, check_all, chip_name, in_use, parse_id, set_user_ids, user_ids,
+};
 pub use usb::{Usb, UsbError};

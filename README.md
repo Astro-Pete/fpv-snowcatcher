@@ -64,16 +64,18 @@ WinUSB driver, USB 3, every feature and troubleshooting.
 
 ## What you need
 
-- **An RTL8812BU adapter**, with both aerials fitted:
+- **Any RTL8812BU adapter**, with both aerials fitted. The app recognises the chip, so others than these work too
+  (Settings > Find adapters shows what is plugged in and whether it can be used):
 
   | Adapter | USB ID | |
   |---|---|---|
   | TP-Link Archer T3U Plus | 2357:0138 | tested with this app on Mac and Windows |
+  | TP-Link Archer T5U Plus | 2357:0116 | tested with this app on Mac |
   | TP-Link Archer T4U v3 | 2357:0115 | used by the upstream projects |
   | TP-Link Archer T3U | 2357:012d | used by the upstream projects |
   | Other RTL8812BU adapters | 0bda:b812 | Realtek's own ID |
 
-  **RTL8812AU adapters do not work** (a different chip).
+  **RTL8812AU, RTL8812CU and RTL8812EU adapters do not work** (different chips).
 - **A USB 3 port.** The adapter starts in USB 2 mode when plugged in; the app switches it to USB 3.
 - **A Mac** (Apple silicon tested) **or a Windows 10/11 PC** with an AVX2 processor (any Ryzen, Intel Core from 2013
   on, Intel N100).
@@ -146,7 +148,7 @@ scripts/build-macos-app.sh --install    # builds FPV_Snowcatcher.app into /Appli
 
 Close anything else using it (PlayRX, a kepyur browser tab), **unplug it for five seconds and plug it into a USB 3
 port** (blue or marked SS; on a desktop, a rear port; no hub or extension lead), then start the app again.
-`fpv-snowcatcher probe` lists the adapters found and their USB link.
+`fpv-snowcatcher probe` lists the USB Wi-Fi adapters plugged in, their USB link and whether each can be used.
 
 ## Using it
 

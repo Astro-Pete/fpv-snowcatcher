@@ -23,8 +23,18 @@ const TRACE_MAX: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum UsbError {
-    #[error("no supported adapter found")]
+    #[error(
+        "no RTL8812BU adapter found. Plug one into a USB 3 port; Find adapters (in the settings, O) lists what is plugged in and what can be used"
+    )]
     NotFound,
+    /// The user's own ID, with another chip in it.
+    #[error("{0} cannot be used: {1}")]
+    NotUsable(String, String),
+    /// Windows: not a known adapter, and its Wi-Fi driver keeps it from being asked.
+    #[error(
+        "no RTL8812BU adapter found. {0} may be one, but Windows is using its Wi-Fi driver. If it is the adapter for this app (not the one this PC gets its internet from), give it the WinUSB driver with Zadig (user guide, section 4.3)"
+    )]
+    MaybeWrongDriver(String),
     #[error("adapter in use by another program ({0})")]
     Busy(String),
     #[error(
@@ -119,17 +129,21 @@ impl Usb {
     /// Realtek's own driver, or this, moves it): it drops off the bus and comes back as a USB 3 device, which is
     /// then opened. `RTL8822B_NO_USB3_SWITCH` turns that off.
     pub fn open(want: Option<(u16, u16)>) -> Result<Self> {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        // Asked once a run, never forced on Windows: on a link that cannot hold USB 3 (port, cable, hub, power)
+        // Asked once a run for each kind of adapter, never forced on Windows: on a link that cannot hold USB 3 (port, cable, hub, power)
         // the chip keeps dropping off and coming back, and on Windows every return reloads the driver, which can
         // make the whole PC sluggish. Forcing is only for a Mac right after a replug (as PlayRX does).
-        static ASKED: AtomicBool = AtomicBool::new(false);
+        static ASKED: Mutex<Vec<(u16, u16)>> = Mutex::new(Vec::new());
         let u = Self::open_once(want)?;
-        if u.superspeed
-            || std::env::var_os("RTL8822B_NO_USB3_SWITCH").is_some()
-            || ASKED.swap(true, Ordering::Relaxed)
-        {
+        let id = (u.vid, u.pid);
+        if u.superspeed || std::env::var_os("RTL8822B_NO_USB3_SWITCH").is_some() {
             return Ok(u);
+        }
+        {
+            let mut asked = ASKED.lock().unwrap();
+            if asked.contains(&id) {
+                return Ok(u);
+            }
+            asked.push(id);
         }
         let mut r = u.request_usb3(false);
         log::info!("usb: on USB 2, asked to switch to USB 3: {r:?}");
@@ -146,7 +160,7 @@ impl Usb {
         let t0 = std::time::Instant::now();
         std::thread::sleep(Duration::from_secs(2));
         loop {
-            match Self::open_once(want) {
+            match Self::open_once(Some(id)) {
                 Ok(u) => {
                     log::info!(
                         "usb: back after {} ms, {}",
@@ -196,20 +210,35 @@ impl Usb {
     }
 
     fn open_once(want: Option<(u16, u16)>) -> Result<Self> {
-        let find = |port: Option<&(String, Vec<u8>)>| -> Result<Option<nusb::DeviceInfo>> {
+        use crate::identify::{NoPick, Verdict, chip_name};
+        let mut all = nusb::list_devices().wait().map_err(usb)?;
+        let mut info = match want {
+            Some((v, p)) => all
+                .find(|d| d.vendor_id() == v && d.product_id() == p)
+                .ok_or(UsbError::NotFound)?,
+            None => crate::identify::pick(all.collect()).map_err(|e| match e {
+                NoPick::Nothing => UsbError::NotFound,
+                NoPick::OtherDriver(d) => UsbError::MaybeWrongDriver(d),
+                NoPick::NotUsable(d, v) => UsbError::NotUsable(
+                    d,
+                    match v {
+                        Verdict::OtherChip(id) => match chip_name(id) {
+                            Some(n) => format!("it has an {n} chip, not an RTL8812BU"),
+                            None => format!("its chip (id 0x{id:02x}) is not an RTL8812BU"),
+                        },
+                        _ => "it is not a Realtek Wi-Fi adapter".into(),
+                    },
+                ),
+            })?,
+        };
+        let (vid, pid) = (info.vendor_id(), info.product_id());
+        let find = |(bus, chain): &(String, Vec<u8>)| -> Result<Option<nusb::DeviceInfo>> {
             Ok(nusb::list_devices().wait().map_err(usb)?.find(|d| {
-                let id_ok = match want {
-                    Some((v, p)) => d.vendor_id() == v && d.product_id() == p,
-                    None => crate::lookup(d.vendor_id(), d.product_id()).is_some(),
-                };
-                id_ok
-                    && port.is_none_or(|(bus, chain)| {
-                        d.bus_id() == bus && d.port_chain() == chain.as_slice()
-                    })
+                (d.vendor_id(), d.product_id()) == (vid, pid)
+                    && d.bus_id() == bus
+                    && d.port_chain() == chain.as_slice()
             }))
         };
-        let mut info = find(None)?.ok_or(UsbError::NotFound)?;
-        let (vid, pid) = (info.vendor_id(), info.product_id());
         let mut dev = info.open().wait().map_err(busy)?;
         // devourer resets the adapter before bring-up (claim, reset, re-claim). nusb: a reset device must be dropped
         // and opened again (macOS re-enumerates it), so: reset, then find the same port again and reopen.
@@ -223,7 +252,7 @@ impl Usb {
                     let t0 = std::time::Instant::now();
                     loop {
                         std::thread::sleep(Duration::from_millis(50));
-                        if let Some(i) = find(Some(&port))?
+                        if let Some(i) = find(&port)?
                             && let Ok(d) = i.open().wait()
                         {
                             info = i;
@@ -270,6 +299,13 @@ impl Usb {
                 "USB 2"
             }
         );
+        crate::identify::set_in_use(Some(crate::InUse {
+            vendor_id: vid,
+            product_id: pid,
+            name: crate::identify::name_of(&info),
+            usb3: superspeed,
+            port: (info.bus_id().to_string(), info.port_chain().to_vec()),
+        }));
         Ok(Usb {
             iface,
             bulk_out: Mutex::new(Vec::new()),
@@ -283,7 +319,7 @@ impl Usb {
     }
 
     /// The vendor-class interface with both a bulk IN and a bulk OUT endpoint (devourer `find_wifi_interface`).
-    fn find_wifi_interface(dev: &nusb::Device) -> u8 {
+    pub(crate) fn find_wifi_interface(dev: &nusb::Device) -> u8 {
         use nusb::descriptors::TransferType;
         for cfg in dev.configurations() {
             for alt in cfg.interface_alt_settings() {
@@ -515,6 +551,7 @@ impl Usb {
 
 impl Drop for Usb {
     fn drop(&mut self) {
+        crate::identify::set_in_use(None);
         self.trace_flush();
     }
 }

@@ -38,10 +38,18 @@ impl Device {
     pub fn open(want: Option<(u16, u16)>) -> Result<Self> {
         let usb = Usb::open(want)?;
         let chip = Chip::new(usb);
-        let id = chip.r8(crate::mac::REG_SYS_CFG2)?;
-        if id != 0x0a {
+        let mut id = chip.r8(crate::mac::REG_SYS_CFG2)?;
+        for _ in 0..8 {
+            if id != crate::identify::CHIP_COLD {
+                break;
+            }
+            crate::chip::sleep_ms(60); // just plugged in: the chip is settling
+            id = chip.r8(crate::mac::REG_SYS_CFG2)?;
+        }
+        if id != crate::identify::CHIP_8822B {
             return Err(Error::Other(format!(
-                "chip id 0x{id:02x}: not an RTL8822B (0x0a)"
+                "not an RTL8812BU: its chip is {} (id 0x{id:02x})",
+                crate::chip_name(id).unwrap_or("another kind")
             )));
         }
         Ok(Device {

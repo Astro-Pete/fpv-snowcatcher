@@ -16,8 +16,10 @@
 #   ... -Check     only shows the adapter's driver and the driver packages, changes nothing
 #   ... -Restore   lets Windows Update download drivers again (the removed Realtek package can then come back)
 #   ... -Yes       does not ask before changing anything
+#   ... -Id 2357:0116   also an adapter that is not in the list below (its USB ID, from Find adapters in the app).
+#                  Name only the adapter for this app, never the one this PC gets its internet from.
 
-param([switch]$Check, [switch]$Restore, [switch]$Yes)
+param([switch]$Check, [switch]$Restore, [switch]$Yes, [string]$Id = '')
 
 $ErrorActionPreference = 'Stop'
 
@@ -28,6 +30,11 @@ function Finish([int]$code) {
     exit $code
 }
 
+if ($Id -and ($Id -notmatch '^[0-9A-Fa-f]{4}:[0-9A-Fa-f]{4}$')) {
+    Write-Host 'The ID after -Id must look like 2357:0116. Nothing was changed.'
+    Finish 1
+}
+
 # Administrator rights: start again elevated (in a new window), passing the switches on
 $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -35,6 +42,7 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     if ($Check) { $argList += '-Check' }
     if ($Restore) { $argList += '-Restore' }
     if ($Yes) { $argList += '-Yes' }
+    if ($Id) { $argList += @('-Id', $Id) }
     try {
         Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList | Out-Null
     } catch {
@@ -45,7 +53,11 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 }
 
 # The adapters FPV_Snowcatcher supports (crates/rtl8822b/src/adapters.rs)
-$Ids = @('VID_0BDA&PID_B812', 'VID_2357&PID_0115', 'VID_2357&PID_012D', 'VID_2357&PID_0138')
+$Ids = @('VID_0BDA&PID_B812', 'VID_2357&PID_0115', 'VID_2357&PID_012D', 'VID_2357&PID_0138', 'VID_2357&PID_0116')
+if ($Id) {
+    $p = $Id.ToUpper().Split(':')
+    $Ids += ('VID_' + $p[0] + '&PID_' + $p[1])
+}
 
 $WuKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
 $SearchKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching'

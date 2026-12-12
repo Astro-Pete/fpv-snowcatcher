@@ -261,6 +261,10 @@ Released: v0.1.0, v0.1.1 and v0.2.0 (2026-12-11), with ready-made Windows and ma
 Actions from a `v*` tag. Tested on an M-series Mac, a Ryzen 7 mini PC (Windows 11) and an older Intel i7 with a
 GTX 1060 (Windows 10).
 
+Added since v0.2.0: adapters recognised by their chip (`rtl8822b::identify`: SYS_CFG2 = 0x0a), the Find adapters
+window, and adding an adapter by USB ID. Tested on the Mac with a T5U Plus hidden from the known list. Not yet run on
+Windows, nor with a second adapter or another chip plugged in.
+
 To do in a later update (none are needed now):
 
 - **Keep the previous session's log.** Each start replaces `fpv-snowcatcher.log`, so opening the app again loses
