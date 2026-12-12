@@ -604,8 +604,8 @@ fn radio_thread(shared: &Shared, cfg: LiveConfig, tx: &Sender<Msg>, pool: &Recei
             set_state(
                 shared,
                 RadioState::Error(
-                    "the adapter is on USB 2 and did not switch to USB 3: unplug it, plug it back into a USB 3 port \
-                     and start the app again"
+                    "the adapter is on USB 2 and did not switch to USB 3: unplug it, wait 10 seconds and plug it \
+                     straight into a USB 3 port (user guide, section 6.2)"
                         .into(),
                 ),
             );

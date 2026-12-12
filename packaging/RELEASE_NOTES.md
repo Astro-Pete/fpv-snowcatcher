@@ -18,6 +18,11 @@ Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core
 2. Open it once. The app isn't notarized by Apple (it's free software without an Apple developer account), so macOS blocks it the first time: click **Done**, then go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. Only needed once.
 3. Plug the adapter into a USB 3 or USB-C port and power the drone. If macOS asks to allow the accessory to connect, click **Allow**.
 
+### New in 0.3.1
+
+- **Replugging works while the app runs:** the app asks the adapter to switch to USB 3 each time it is plugged in. Before, it asked only once per run, so an adapter plugged in again stayed on USB 2 until you restarted the app.
+- It tries once more if the adapter comes back on USB 2, and says so if the adapter doesn't come back at all.
+
 ### New in 0.3.0
 
 - **Any RTL8812BU adapter is recognised by its chip**, whatever USB ID its maker gave it.

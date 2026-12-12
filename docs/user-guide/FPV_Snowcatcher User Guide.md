@@ -4,6 +4,8 @@ Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_u
 Created: 2026-12-11 15:20 (UTC)
 Last modified: 2026-12-12 11:48 (UTC)
 Change log:
+  2026-12-12 14:02 - Version 0.3.1: the app switches the adapter to USB 3 after every replug
+  2026-12-12 13:39 - Sections 4.3 and 6.2: unplug the adapter for 10 seconds if it stays on USB 2
   2026-12-12 12:24 - Section 4.3: undo-windows-driver.cmd puts Windows back to how it was
   2026-12-12 12:22 - Version 0.3
   2026-12-12 11:48 - Section 4.3 rewritten: fix-windows-driver.cmd sets up WinUSB by itself, Zadig not needed
@@ -138,7 +140,7 @@ Windows normally gives the adapter its Wi-Fi driver. FPV_Snowcatcher needs Windo
 2. Double-click **fix-windows-driver.cmd**. Windows asks for administrator rights: click **Yes**. A blue PowerShell window opens.
 3. It lists the USB Wi-Fi adapters plugged in. If it can't tell which one is for the app, it asks you to type its number. **Don't choose the adapter the PC gets its internet from:** that one would stop working as Wi-Fi. The script warns you if you pick an adapter that is connected.
 4. It says what it will do, and asks **Go ahead? (y/n)**. Type **y** and press Enter. Anything else changes nothing.
-5. **Done: the adapter is on WinUSB and stays there** means it worked: start FPV_Snowcatcher.
+5. **Done: the adapter is on WinUSB and stays there** means it worked. Unplug the adapter, wait 10 seconds, plug it into a USB 3 port and start FPV_Snowcatcher. The wait matters: until it loses power, the adapter can keep the USB mode Windows' Wi-Fi driver left it in. Restarting the PC may not be enough, as many keep their USB ports powered.
 
 That covers every USB port, on both USB 2 and USB 3. While it has WinUSB, the adapter doesn't work as Wi-Fi on that PC. To undo it, see below.
 
@@ -248,10 +250,12 @@ The adapter streams about 320 MB a second, which only **USB 3** can carry. Every
 
 ### 6.2 If the App Says the Adapter Is on USB 2
 
-The message reads: *the adapter is on USB 2 and did not switch to USB 3*. The adapter could not come back in USB 3 mode, usually because the port, hub or cable is USB 2 only.
+The message reads: *the adapter is on USB 2 and did not switch to USB 3*. Or: *the adapter left USB 2 to switch to USB 3 and has not come back*. Either the port, hub or cable doesn't carry USB 3, or the adapter was switched once before and needs to lose power first.
 
-1. Unplug the adapter and plug it straight into a **USB 3 port** (blue, or marked SS; on a desktop or mini PC, a rear port), without hubs or extension leads. A powered USB 3 hub is fine if you need one.
-2. Start the app again.
+1. Unplug the adapter and **wait 10 seconds**.
+2. Plug it straight into a **USB 3 port** (blue, or marked SS; on a desktop or mini PC, a rear port), without hubs or extension leads. A powered USB 3 hub is fine if you need one. Push it fully in.
+3. The app tries again by itself within about 15 seconds. In version 0.3.0 and earlier, close the app before you unplug the adapter, and start it again afterwards.
+4. Still USB 2: try another USB 3 port, with no other adapter plugged in.
 
 ### 6.3 Checking the Connection Yourself
 
@@ -598,7 +602,7 @@ The log starts afresh each time the app runs, so copy it before starting the app
 |---|---|
 | No adapter found | Section 6.1: close other programs using it, unplug for five seconds, replug into USB 3 |
 | An adapter isn't recognised, or you have two | Settings > Find adapters (section 6.4) |
-| Adapter on USB 2 | Section 6.2: a different USB 3 port, no hub or extension lead |
+| Adapter on USB 2, or gone after the switch to USB 3 | Section 6.2: unplug it for 10 seconds, then a different USB 3 port, no hub or extension lead |
 | "Windows is using its Wi-Fi driver for the adapter" | Close the app and double-click `fix-windows-driver.cmd` (section 4.3) |
 | "The adapter switched to USB 3, and Windows gave it the Wi-Fi driver again" | The same: leave the adapter plugged in, close the app and double-click `fix-windows-driver.cmd` (section 4.3) |
 | The script ends with "That did not work" | Unplug the adapter for five seconds, plug it in and run it again. Still no: send `fix-windows-driver.log` with your question |
@@ -639,6 +643,7 @@ FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects a
 
 ### 16.1 Version 0.3
 
+- 0.3.1: the app switches the adapter to USB 3 each time it is plugged in, not only once per run, and tries once more if that fails.
 - Any RTL8812BU adapter is found by its chip, whatever its USB ID.
 - Find adapters, in the settings: what is plugged in, whether it can be used, choosing one, and adding one by its USB ID.
 - TP-Link Archer T5U Plus tested.

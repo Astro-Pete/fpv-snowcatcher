@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// devourer `USB_TIMEOUT`.
 const TIMEOUT: Duration = Duration::from_millis(500);
@@ -47,6 +47,11 @@ pub enum UsbError {
         "the adapter switched to USB 3, and Windows gave it the Wi-Fi driver again (it prefers it to Zadig's). Leave the adapter plugged in, close this app and double-click fix-windows-driver.cmd in its folder: that makes WinUSB stay (user guide, section 4.3)"
     )]
     WrongDriverUsb3,
+    /// After the USB 3 switch: it left USB 2 and never came back, so the USB 3 link did not come up.
+    #[error(
+        "the adapter left USB 2 to switch to USB 3 and has not come back: this USB port, or a cable or hub in between, may not carry USB 3. Unplug the adapter, wait 10 seconds and plug it straight into another USB 3 port (user guide, section 6.2)"
+    )]
+    LostOnSwitch,
     #[error("USB: {0}")]
     Usb(String),
     #[error("register read 0x{addr:04x} failed: {why}")]
@@ -65,6 +70,98 @@ pub enum Usb3Switch {
     AlreadyTried,
     Requested,
     Failed,
+}
+
+/// A USB ID and since when it has been on the bus.
+type Here = ((u16, u16), Option<Instant>);
+
+/// Which adapters were asked to switch to USB 3, so that each is asked once each time it is plugged in.
+///
+/// Never over and over: on a link that cannot hold USB 3 (port, cable, hub, power) the chip keeps dropping off and
+/// coming back, and on Windows every return reloads the driver, which can make the whole PC sluggish. So it is asked
+/// again only after it has been away from the bus (a replug), not sooner than `ASK_GAP`, at most `ASK_RECENT` times in
+/// `ASK_WINDOW` (enough for someone trying one port after another) and `ASK_MAX` times a run.
+#[derive(Default)]
+struct Asked {
+    all: Vec<AskedOne>,
+    /// The adapters on the bus at the last look, and since when (None: already there at the first look).
+    here: Option<Vec<Here>>,
+}
+
+struct AskedOne {
+    id: (u16, u16),
+    /// When it was asked.
+    at: Vec<Instant>,
+    /// Off the bus at some time since it was asked (and the app had stopped waiting for it).
+    away: bool,
+    /// It did not come back within the wait, and has not been seen since.
+    lost: bool,
+}
+
+/// Time on the bus before it is asked: just plugged in, the chip and Windows' driver are still starting.
+const SETTLE: Duration = Duration::from_secs(3);
+const ASK_GAP: Duration = Duration::from_secs(10);
+const ASK_WINDOW: Duration = Duration::from_secs(120);
+const ASK_RECENT: usize = 4;
+const ASK_MAX: usize = 20;
+
+impl Asked {
+    /// The adapters on the bus now.
+    fn seen(&mut self, present: &[(u16, u16)], now: Instant) {
+        let before = self.here.take();
+        let since = |id: &(u16, u16)| match &before {
+            None => None,
+            Some(b) => b.iter().find(|h| h.0 == *id).map_or(Some(now), |h| h.1),
+        };
+        self.here = Some(present.iter().map(|id| (*id, since(id))).collect());
+        for a in &mut self.all {
+            if present.contains(&a.id) {
+                a.lost = false;
+            } else {
+                a.away = true;
+            }
+        }
+    }
+
+    /// How long it has been on the bus, if the app saw it arrive.
+    fn age(&self, id: (u16, u16), now: Instant) -> Option<Duration> {
+        let h = self.here.as_ref()?.iter().find(|h| h.0 == id)?;
+        Some(now.duration_since(h.1?))
+    }
+
+    /// Whether to ask this one now; if so, it counts as asked.
+    fn ask(&mut self, id: (u16, u16), now: Instant) -> bool {
+        let Some(a) = self.all.iter_mut().find(|a| a.id == id) else {
+            self.all.push(AskedOne {
+                id,
+                at: vec![now],
+                away: false,
+                lost: false,
+            });
+            return true;
+        };
+        let within = |d| a.at.iter().filter(|&&t| now.duration_since(t) < d).count();
+        if !a.away
+            || a.at.len() >= ASK_MAX
+            || within(ASK_GAP) > 0
+            || within(ASK_WINDOW) >= ASK_RECENT
+        {
+            return false;
+        }
+        a.at.push(now);
+        a.away = false;
+        true
+    }
+
+    fn set_lost(&mut self, id: (u16, u16)) {
+        for a in self.all.iter_mut().filter(|a| a.id == id) {
+            a.lost = true;
+        }
+    }
+
+    fn any_lost(&self) -> bool {
+        self.all.iter().any(|a| a.lost)
+    }
 }
 
 /// Opening or claiming failed. On Windows nusb says "incompatible driver" when the adapter still has Realtek's
@@ -129,37 +226,105 @@ impl Usb {
     /// Realtek's own driver, or this, moves it): it drops off the bus and comes back as a USB 3 device, which is
     /// then opened. `RTL8822B_NO_USB3_SWITCH` turns that off.
     pub fn open(want: Option<(u16, u16)>) -> Result<Self> {
-        // Asked once a run for each kind of adapter, never forced on Windows: on a link that cannot hold USB 3 (port, cable, hub, power)
-        // the chip keeps dropping off and coming back, and on Windows every return reloads the driver, which can
-        // make the whole PC sluggish. Forcing is only for a Mac right after a replug (as PlayRX does).
-        static ASKED: Mutex<Vec<(u16, u16)>> = Mutex::new(Vec::new());
-        let u = Self::open_once(want)?;
+        // Asked once each time it is plugged in (see `Asked`)
+        static ASKED: Mutex<Asked> = Mutex::new(Asked {
+            all: Vec::new(),
+            here: None,
+        });
+        if let Ok(all) = nusb::list_devices().wait() {
+            let present: Vec<_> = all.map(|d| (d.vendor_id(), d.product_id())).collect();
+            ASKED.lock().unwrap().seen(&present, Instant::now());
+        }
+        let u = Self::open_once(want).map_err(|e| match e {
+            UsbError::NotFound if ASKED.lock().unwrap().any_lost() => UsbError::LostOnSwitch,
+            e => e,
+        })?;
         let id = (u.vid, u.pid);
         if u.superspeed || std::env::var_os("RTL8822B_NO_USB3_SWITCH").is_some() {
             return Ok(u);
         }
-        {
-            let mut asked = ASKED.lock().unwrap();
-            if asked.contains(&id) {
-                return Ok(u);
-            }
-            asked.push(id);
-        }
-        let mut r = u.request_usb3(false);
-        log::info!("usb: on USB 2, asked to switch to USB 3: {r:?}");
-        if r == Usb3Switch::AlreadyTried && cfg!(target_os = "macos") {
-            r = u.request_usb3(true);
-            log::info!("usb: switch to USB 3 (forced): {r:?}");
-        }
-        if r != Usb3Switch::Requested {
+        if !ASKED.lock().unwrap().ask(id, Instant::now()) {
             return Ok(u);
         }
-        drop(u);
-        // It drops off the bus and comes back on a new port number. Windows also loads the driver again, and
-        // opening it too early can catch it half way, so wait as PlayRX does: at least 2 s, up to 12 s.
-        let t0 = std::time::Instant::now();
-        std::thread::sleep(Duration::from_secs(2));
+        let age = ASKED.lock().unwrap().age(id, Instant::now());
+        match age {
+            Some(age) => {
+                log::info!("usb: plugged in {} ms ago", age.as_millis());
+                std::thread::sleep(SETTLE.saturating_sub(age));
+            }
+            None => log::info!("usb: it was plugged in before the app looked"),
+        }
+        // One forced retry if it was already tried (by Realtek's driver, say) or comes back on USB 2, as PlayRX does
+        let mut u = u;
+        let mut forced = false;
         loop {
+            let mut r = u.request_usb3(forced);
+            log::info!(
+                "usb: on USB 2, asked to switch to USB 3{}: {r:?}",
+                if forced { " (forced)" } else { "" }
+            );
+            if r == Usb3Switch::AlreadyTried {
+                forced = true;
+                r = u.request_usb3(true);
+                log::info!("usb: switch to USB 3 (forced): {r:?}");
+            }
+            if r != Usb3Switch::Requested {
+                return Ok(u);
+            }
+            drop(u);
+            u = match Self::wait_back(id) {
+                Err(UsbError::LostOnSwitch) => {
+                    ASKED.lock().unwrap().set_lost(id);
+                    return Err(UsbError::LostOnSwitch);
+                }
+                r => r?,
+            };
+            if u.superspeed || forced {
+                return Ok(u);
+            }
+            forced = true;
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    /// On the bus now? And if so, on USB 3?
+    fn on_bus(id: (u16, u16)) -> Option<bool> {
+        let d = nusb::list_devices()
+            .wait()
+            .ok()?
+            .find(|d| (d.vendor_id(), d.product_id()) == id)?;
+        Some(matches!(
+            d.speed(),
+            Some(nusb::Speed::Super | nusb::Speed::SuperPlus)
+        ))
+    }
+
+    /// After the switch it drops off the bus and comes back on a new port number. Windows also loads the driver
+    /// again, and opening it too early can catch it half way, so wait as PlayRX does: at least 2 s, up to 12 s; and
+    /// 5 s before believing that it stayed on USB 2.
+    fn wait_back(id: (u16, u16)) -> Result<Self> {
+        const FIRST: Duration = Duration::from_secs(2);
+        const USB2: Duration = Duration::from_secs(5);
+        const LAST: Duration = Duration::from_secs(12);
+        let t0 = Instant::now();
+        let mut was = Some(false);
+        let mut next = FIRST;
+        loop {
+            let now = Self::on_bus(id);
+            if now != was {
+                let what = match now {
+                    None => "left the bus",
+                    Some(true) => "on the bus, USB 3",
+                    Some(false) => "on the bus, USB 2",
+                };
+                log::info!("usb: after {} ms: {what}", t0.elapsed().as_millis());
+                was = now;
+            }
+            let t = t0.elapsed();
+            if t < next || (now == Some(false) && t < USB2) {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
             match Self::open_once(Some(id)) {
                 Ok(u) => {
                     log::info!(
@@ -169,12 +334,16 @@ impl Usb {
                     );
                     return Ok(u);
                 }
-                Err(UsbError::WrongDriver) if t0.elapsed() > Duration::from_secs(12) => {
+                Err(UsbError::WrongDriver) if t > LAST => {
                     log::warn!("usb: back on USB 3 with Windows' Wi-Fi driver, not WinUSB");
                     return Err(UsbError::WrongDriverUsb3);
                 }
-                Err(e) if t0.elapsed() > Duration::from_secs(12) => return Err(e),
-                Err(_) => std::thread::sleep(Duration::from_millis(500)),
+                Err(UsbError::NotFound) if t > LAST => {
+                    log::warn!("usb: asked to switch to USB 3, left the bus and has not come back");
+                    return Err(UsbError::LostOnSwitch);
+                }
+                Err(e) if t > LAST => return Err(e),
+                Err(_) => next = t0.elapsed() + Duration::from_millis(500),
             }
         }
     }
@@ -249,7 +418,7 @@ impl Usb {
                 Err(e) => log::warn!("USB reset failed: {e} (continuing without)"),
                 Ok(()) => {
                     drop(dev);
-                    let t0 = std::time::Instant::now();
+                    let t0 = Instant::now();
                     loop {
                         std::thread::sleep(Duration::from_millis(50));
                         if let Some(i) = find(&port)?
@@ -553,5 +722,93 @@ impl Drop for Usb {
     fn drop(&mut self) {
         crate::identify::set_in_use(None);
         self.trace_flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const A: (u16, u16) = (0x2357, 0x0116);
+    const B: (u16, u16) = (0x2357, 0x0138);
+
+    #[test]
+    fn usb3_is_asked_once_for_each_time_it_is_plugged_in() {
+        let t0 = Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        let mut a = Asked::default();
+        a.seen(&[A], at(0));
+        assert!(a.ask(A, at(0)));
+        // still there on USB 2: never again
+        for s in 1..100 {
+            a.seen(&[A], at(s));
+            assert!(!a.ask(A, at(s)));
+        }
+        // another adapter is asked itself
+        assert!(a.ask(B, at(100)));
+        // replugged: once more
+        a.seen(&[B], at(100));
+        a.seen(&[A, B], at(101));
+        assert!(a.ask(A, at(101)));
+        a.seen(&[A, B], at(150));
+        assert!(!a.ask(A, at(150)));
+    }
+
+    #[test]
+    fn usb3_asking_cannot_become_a_loop() {
+        let t0 = Instant::now();
+        let mut a = Asked::default();
+        // a chip that drops off and comes back every second
+        let mut count = |from: u64, to: u64| {
+            (from..to)
+                .filter(|&s| {
+                    let t = t0 + Duration::from_secs(s);
+                    a.seen(&[], t);
+                    a.seen(&[A], t);
+                    a.ask(A, t)
+                })
+                .count()
+        };
+        assert_eq!(count(0, 120), ASK_RECENT);
+        assert_eq!(count(120, 7200), ASK_MAX - ASK_RECENT);
+    }
+
+    #[test]
+    fn usb3_is_asked_at_each_port_someone_tries() {
+        let t0 = Instant::now();
+        let mut a = Asked::default();
+        for port in 0..10 {
+            let t = t0 + Duration::from_secs(port * 40);
+            a.seen(&[], t);
+            a.seen(&[A], t);
+            assert!(a.ask(A, t));
+        }
+    }
+
+    #[test]
+    fn lost_on_the_switch_until_seen_again() {
+        let mut a = Asked::default();
+        assert!(a.ask(A, Instant::now()));
+        assert!(!a.any_lost());
+        a.set_lost(A);
+        a.seen(&[B], Instant::now());
+        assert!(a.any_lost());
+        a.seen(&[A], Instant::now());
+        assert!(!a.any_lost());
+    }
+
+    #[test]
+    fn knows_how_long_ago_it_was_plugged_in() {
+        let t0 = Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        let mut a = Asked::default();
+        a.seen(&[A], at(0)); // there before the app: not known
+        a.seen(&[A], at(2));
+        assert_eq!(a.age(A, at(2)), None);
+        a.seen(&[], at(4));
+        assert_eq!(a.age(A, at(4)), None);
+        a.seen(&[A], at(6));
+        a.seen(&[A], at(8));
+        assert_eq!(a.age(A, at(9)), Some(Duration::from_secs(3)));
     }
 }

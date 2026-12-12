@@ -542,7 +542,8 @@ if ($ok) {
     Write-Host ('The adapter now: ' + $svc + ', ' + $inf)
     if ($svc -eq 'WinUSB' -and $own -contains $inf) {
         Write-Host ''
-        Write-Host 'Done: the adapter is on WinUSB and stays there. Start FPV_Snowcatcher.' -ForegroundColor Green
+        Write-Host 'Done: the adapter is on WinUSB and stays there.' -ForegroundColor Green
+        Write-Host 'Now unplug it, wait 10 seconds, plug it into a USB 3 port and start FPV_Snowcatcher.' -ForegroundColor Green
         Finish 0
     }
     if (-not $svc) {
