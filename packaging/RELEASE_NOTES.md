@@ -22,6 +22,7 @@ Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core
 
 - **Replugging works while the app runs:** the app asks the adapter to switch to USB 3 each time it is plugged in. Before, it asked only once per run, so an adapter plugged in again stayed on USB 2 until you restarted the app.
 - It tries once more if the adapter comes back on USB 2, and says so if the adapter doesn't come back at all.
+- The user guide has a new section 14.3: what to do when the adapter stays on USB 2 or disappears, and how to read the log.
 
 ### New in 0.3.0
 

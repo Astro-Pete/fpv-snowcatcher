@@ -257,7 +257,7 @@ rules. A laptop screen is a single point of failure, so test the app's fault beh
 
 ## 5. Status and to-do list
 
-Released: v0.1.0, v0.1.1, v0.2.0 (2026-12-11) and v0.3.0 (2026-12-12), with ready-made Windows and macOS downloads built by GitHub
+Released: v0.1.0, v0.1.1, v0.2.0 (2026-12-11), v0.3.0 and v0.3.1 (2026-12-12), with ready-made Windows and macOS downloads built by GitHub
 Actions from a `v*` tag. Tested on an M-series Mac, a Ryzen 7 mini PC (Windows 11) and an older Intel i7 with a
 GTX 1060 (Windows 10).
 

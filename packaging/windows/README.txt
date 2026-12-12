@@ -25,8 +25,8 @@ Getting started
    fpv-snowcatcher.log in this folder.
 
 If the adapter is not found, or the app says it is on USB 2: close anything else using it
-(PlayRX, a kepyur browser tab), unplug it for five seconds, plug it into a USB 3 port and start
-the app again. "fpv-snowcatcher.exe probe" in a command prompt here lists the adapters found
+(PlayRX, a kepyur browser tab), unplug it for 10 seconds and plug it into a USB 3 port. The app
+finds it by itself. Still no: user guide section 14.3. "fpv-snowcatcher.exe probe" in a command prompt here lists the adapters found
 (its output can appear after the next prompt line: press Enter for a fresh prompt).
 Any adapter with an RTL8812BU chip works: Settings (O) > Find adapters shows what is plugged in
 and whether it can be used, and can add one by its USB ID (user guide section 6.4).

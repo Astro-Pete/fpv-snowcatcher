@@ -2,8 +2,9 @@
 File: FPV_Snowcatcher User Guide.md
 Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_user_guide_pdf.py builds it)
 Created: 2026-12-11 15:20 (UTC)
-Last modified: 2026-12-12 11:48 (UTC)
+Last modified: 2026-12-12 14:25 (UTC)
 Change log:
+  2026-12-12 14:25 - Section 14.3: the adapter stays on USB 2 or disappears; section 6 brought up to date
   2026-12-12 14:02 - Version 0.3.1: the app switches the adapter to USB 3 after every replug
   2026-12-12 13:39 - Sections 4.3 and 6.2: unplug the adapter for 10 seconds if it stays on USB 2
   2026-12-12 12:24 - Section 4.3: undo-windows-driver.cmd puts Windows back to how it was
@@ -238,14 +239,14 @@ When the adapter is first plugged in, macOS may ask whether to allow the accesso
 
 ## 6. Plugging In and USB 3
 
-The adapter streams about 320 MB a second, which only **USB 3** can carry. Every time it is plugged in, the adapter starts in its slower USB 2 mode; FPV_Snowcatcher switches it to USB 3 as it starts. The adapter then disappears for a second or two and comes back on USB 3. On Windows this makes the disconnect and connect sounds once: that is normal.
+The adapter streams about 320 MB a second, which only **USB 3** can carry. Every time it is plugged in, the adapter starts in its slower USB 2 mode; FPV_Snowcatcher then switches it to USB 3, both when the app starts and when you plug the adapter in while the app is open. The adapter disappears for a moment and comes back on USB 3; the picture follows about 8 seconds after plugging in. On Windows this makes the disconnect and connect sounds once: that is normal.
 
 ### 6.1 If the App Says No Adapter Was Found
 
 1. Check the adapter is plugged in, and on Windows that it has the WinUSB driver (section 4.3).
 2. Close anything else that may be using it: PlayRX, a browser tab with the kepyur web app, or another copy of FPV_Snowcatcher. A program holding the adapter makes the app report it as **in use by another program**.
 3. **Unplug the adapter, wait about five seconds, and plug it back in**, into a USB 3 port.
-4. Start the app again.
+4. The app finds it by itself within a few seconds. If it doesn't, start the app again.
 5. Still not found: open **Find adapters** (section 6.4) to see what is plugged in and whether it can be used.
 
 ### 6.2 If the App Says the Adapter Is on USB 2
@@ -255,7 +256,7 @@ The message reads: *the adapter is on USB 2 and did not switch to USB 3*. Or: *t
 1. Unplug the adapter and **wait 10 seconds**.
 2. Plug it straight into a **USB 3 port** (blue, or marked SS; on a desktop or mini PC, a rear port), without hubs or extension leads. A powered USB 3 hub is fine if you need one. Push it fully in.
 3. The app tries again by itself within about 15 seconds. In version 0.3.0 and earlier, close the app before you unplug the adapter, and start it again afterwards.
-4. Still USB 2: try another USB 3 port, with no other adapter plugged in.
+4. Still USB 2: try another USB 3 port, with no other adapter plugged in. Then see section 14.3.
 
 ### 6.3 Checking the Connection Yourself
 
@@ -268,7 +269,7 @@ The `probe` command lists the USB Wi-Fi adapters plugged in, the USB link each i
 
 On Windows, a command's output goes into the command prompt it was typed in, and can appear after the prompt's next line: press Enter for a fresh prompt.
 
-Straight after plugging in, `probe` shows **USB 2**: that is the adapter's starting mode, and the app switches it when it starts. If the app later still reports USB 2, use another port (section 6.2).
+Straight after plugging in, `probe` shows **USB 2**: that is the adapter's starting mode, and the app switches it. If the app later still reports USB 2, use another port (section 6.2).
 
 ### 6.4 Find Adapters, and Adding One by Its USB ID
 
@@ -591,7 +592,7 @@ The Windows folder also has double-click versions of some tests: `bench-windows.
 |---|---|---|
 | Settings (folder, quality, channel, picture, decoding, gain, auto-record, pre-record, added adapter IDs) | `~/Library/Application Support/FPV_Snowcatcher/settings.json` | `%APPDATA%\FPV_Snowcatcher\config\settings.json` |
 | Log file | `~/Library/Application Support/FPV_Snowcatcher/fpv-snowcatcher.log` | `fpv-snowcatcher.log` next to the exe |
-| Driver fix log | | `fix-windows-driver.log` next to the exe |
+| Driver logs | | `fix-windows-driver.log` and `undo-windows-driver.log` next to the exe |
 | Recordings | Movies/FPV DVR, or the folder you chose | Videos\FPV DVR, or the folder you chose |
 
 The log starts afresh each time the app runs, so copy it before starting the app again if you want to keep it. It records the USB link, the signal, every stream fault and what the app did about it.
@@ -602,17 +603,62 @@ The log starts afresh each time the app runs, so copy it before starting the app
 |---|---|
 | No adapter found | Section 6.1: close other programs using it, unplug for five seconds, replug into USB 3 |
 | An adapter isn't recognised, or you have two | Settings > Find adapters (section 6.4) |
-| Adapter on USB 2, or gone after the switch to USB 3 | Section 6.2: unplug it for 10 seconds, then a different USB 3 port, no hub or extension lead |
+| Adapter on USB 2, or gone after the switch to USB 3 | Unplug it for 10 seconds, then plug it into a USB 3 port, no hub or extension lead (section 6.2). Still no: section 14.3 |
+| It worked in this port before, and now it doesn't | Section 14.3 |
+| The adapter comes up on USB 2 straight after `fix-windows-driver.cmd` | Unplug it for 10 seconds, then plug it in again (section 14.3). Zadig won't help: it installs the same Windows driver |
 | "Windows is using its Wi-Fi driver for the adapter" | Close the app and double-click `fix-windows-driver.cmd` (section 4.3) |
 | "The adapter switched to USB 3, and Windows gave it the Wi-Fi driver again" | The same: leave the adapter plugged in, close the app and double-click `fix-windows-driver.cmd` (section 4.3) |
 | The script ends with "That did not work" | Unplug the adapter for five seconds, plug it in and run it again. Still no: send `fix-windows-driver.log` with your question |
 | NO SIGNAL | Check the drone is powered and on the channel shown; press S to find it |
 | Picture breaks into blocks or streaks (Windows) | Section 12 |
 | Picture stalls after a while and does not come back | The drone's transmitter has stopped (section 11): check its battery and lead |
+| Windows makes the disconnect and connect sounds once after plugging in | Normal: the adapter is moving to USB 3 |
 | The PC makes connect sounds repeatedly | Unplug the adapter: that stops it at once, no restart needed. Then try another port |
 | Auto tune finds nothing | Bring the drone closer, or use Scan (S) and click the channel |
 | The app does not open on Windows | Read the message box, or the log next to the app; run the speed test (section 4.6) to check the processor |
 | Recording stopped by itself | The disk filled up or was unplugged: the app says which. Choose another folder |
+
+### 14.3 The Adapter Stays on USB 2, or Disappears
+
+The app needs USB 3, and the adapter always starts on USB 2. If it stays there, or disappears when the app asks it to switch, the cause is usually one of these:
+
+- **An earlier switch.** The adapter remembers being asked to switch until it loses power. Windows' Wi-Fi driver may have asked already, so this can happen straight after `fix-windows-driver.cmd`. Restarting the PC may not clear it, because many PCs keep their USB ports powered.
+- **The port, adapter plug, hub or cable.** USB 3 uses its own contacts. A port can look fine on USB 2 and still not connect at USB 3.
+- **Version 0.3.0 or earlier.** Those versions asked once each time the app was started. An adapter unplugged and plugged in again stayed on USB 2 until the app was restarted. Update to 0.3.1 or later.
+
+Try these in order:
+
+1. **Unplug the adapter and wait 10 seconds.** It has to lose power completely.
+2. **Plug it straight into a USB 3 port,** pushed fully in, and wait 15 seconds. From version 0.3.1 the app can stay open. It switches each adapter up to four times in two minutes, so leave about 30 seconds between tries.
+3. **Try another USB 3 port,** with only one adapter plugged in.
+4. **On a USB-C port, turn the plug over.** Some ports and USB-C adapters connect USB 3 only one way up. If you use a USB-C to USB-A adapter, check it is a USB 3 one: many carry only USB 2.
+5. **Reset the PC's USB ports (Windows).** Unplug the adapters, hold **Shift** while you click **Shut down**, then disconnect the PC's power lead for 30 seconds. On a laptop, shut down the same way and wait 30 seconds. Start the PC and try again.
+6. **Look in Device Manager,** under Universal Serial Bus controllers, for yellow warning signs.
+
+Don't run Zadig for this. It installs the same Windows driver (WinUSB) and makes no difference to USB 2 or USB 3.
+
+#### What the Log Says
+
+From version 0.3.1, `fpv-snowcatcher.log` shows each step. A good switch looks like this:
+
+| In the log | Meaning |
+|---|---|
+| plugged in 1 ms ago | The app saw the adapter arrive. It waits until 3 seconds have passed before it asks |
+| asked to switch to USB 3: Requested | The adapter accepted the request |
+| left the bus | It has dropped off USB 2 |
+| on the bus, USB 3 | It has come back on USB 3 |
+| back after 2036 ms, USB 3 | The app has opened it, and the picture follows |
+
+If it goes wrong, look for one of these:
+
+| In the log | What to do |
+|---|---|
+| AlreadyTried | It was asked before and stayed on USB 2. The app tries once more, marked **forced**. If that fails, unplug it for 10 seconds |
+| still USB 2 | It couldn't connect at USB 3 and fell back. Try another port |
+| left the bus and has not come back | It left USB 2 and USB 3 never connected. Unplug it for 10 seconds, then turn the USB-C plug over or try another port |
+| back on USB 3 with Windows' Wi-Fi driver | Close the app and double-click `fix-windows-driver.cmd` (section 4.3) |
+
+If none of this helps, copy the log before starting the app again and send it with your question. Say which port you used and whether another one works.
 
 ---
 
@@ -643,7 +689,7 @@ FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects a
 
 ### 16.1 Version 0.3
 
-- 0.3.1: the app switches the adapter to USB 3 each time it is plugged in, not only once per run, and tries once more if that fails.
+- 0.3.1: the app switches the adapter to USB 3 each time it is plugged in, not only once per run, and tries once more if that fails. Section 14.3 covers an adapter that stays on USB 2.
 - Any RTL8812BU adapter is found by its chip, whatever its USB ID.
 - Find adapters, in the settings: what is plugged in, whether it can be used, choosing one, and adding one by its USB ID.
 - TP-Link Archer T5U Plus tested.
