@@ -263,7 +263,7 @@ GTX 1060 (Windows 10).
 
 New in v0.3.0: adapters recognised by their chip (`rtl8822b::identify`: SYS_CFG2 = 0x0a), the Find adapters
 window, and adding an adapter by USB ID. Tested on the Mac with a T5U Plus hidden from the known list. On Windows 10 and the Mac with
-both TP-Link adapters, switching between them on the Mac. Not yet tried with another chip plugged in.
+both TP-Link adapters, switching between them while streaming, and the driver fix and undo on Windows 10. Not yet tried with another chip plugged in.
 Windows driver: `fix-windows-driver` makes its own WinUSB package with a better feature score, because Windows' built-in
 netrtwlanu.inf (2019) ties with Zadig's (2012) and wins by date.
 
