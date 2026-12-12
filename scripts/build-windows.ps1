@@ -77,7 +77,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $Dist "firmware") | Out-Nul
 Copy-Item "target\release\fpv-snowcatcher.exe" $Dist
 Copy-Item $Fw (Join-Path $Dist "firmware")
 Copy-Item LICENSE, NOTICE.md $Dist
-Copy-Item packaging\windows\fix-windows-driver.ps1, packaging\windows\fix-windows-driver.cmd $Dist
+Copy-Item packaging\windows\fix-windows-driver.ps1, packaging\windows\fix-windows-driver.cmd, packaging\windows\undo-windows-driver.cmd $Dist
 
 Write-Host "== done: $Dist\fpv-snowcatcher.exe"
 Write-Host "Check the adapter first:  $Dist\fpv-snowcatcher.exe probe   (it must say USB 3)"

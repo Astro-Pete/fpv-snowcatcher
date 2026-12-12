@@ -257,11 +257,11 @@ rules. A laptop screen is a single point of failure, so test the app's fault beh
 
 ## 5. Status and to-do list
 
-Released: v0.1.0, v0.1.1 and v0.2.0 (2026-12-11), with ready-made Windows and macOS downloads built by GitHub
+Released: v0.1.0, v0.1.1, v0.2.0 (2026-12-11) and v0.3.0 (2026-12-12), with ready-made Windows and macOS downloads built by GitHub
 Actions from a `v*` tag. Tested on an M-series Mac, a Ryzen 7 mini PC (Windows 11) and an older Intel i7 with a
 GTX 1060 (Windows 10).
 
-Added since v0.2.0: adapters recognised by their chip (`rtl8822b::identify`: SYS_CFG2 = 0x0a), the Find adapters
+New in v0.3.0: adapters recognised by their chip (`rtl8822b::identify`: SYS_CFG2 = 0x0a), the Find adapters
 window, and adding an adapter by USB ID. Tested on the Mac with a T5U Plus hidden from the known list. On Windows 10 and the Mac with
 both TP-Link adapters, switching between them on the Mac. Not yet tried with another chip plugged in.
 Windows driver: `fix-windows-driver` makes its own WinUSB package with a better feature score, because Windows' built-in

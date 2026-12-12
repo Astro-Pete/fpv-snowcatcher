@@ -15,13 +15,15 @@
 #   2. adds the package and puts the adapter on it
 #   3. makes Windows choose the adapter's driver afresh, to check that WinUSB now wins
 # It removes no other driver and changes no Windows Update setting. The adapter stops working as Wi-Fi on this PC;
-# -Remove undoes all of it. It needs administrator rights: Windows asks once.
+# undo-windows-driver.cmd undoes all of it. It needs administrator rights: Windows asks once.
 #
 #   fix-windows-driver.cmd      (double-click), or with:
 #     -Check           only shows the adapters and their drivers, changes nothing
 #     -Id 2357:0116    this adapter (its USB ID, from Find adapters in the app), also if it is not plugged in now
-#     -Remove          takes the package away again: the adapter is a Wi-Fi adapter once more
-#     -Restore         lets Windows Update download drivers again (the first version of this script stopped it)
+#     -Remove          the undo (or double-click undo-windows-driver.cmd): takes away every WinUSB package made for the
+#                      adapter, Zadig's and PlayRX's too, so that Windows gives it its Wi-Fi driver again, and turns
+#                      Windows Update's driver downloads back on if version 0.2 of this script turned them off
+#     -Restore         only the Windows Update part, however it was turned off
 #     -Yes             does not ask (never takes an adapter that this PC is connected through)
 
 param([switch]$Check, [switch]$Remove, [switch]$Restore, [switch]$Yes, [string]$Id = '')
@@ -29,6 +31,7 @@ param([switch]$Check, [switch]$Remove, [switch]$Restore, [switch]$Yes, [string]$
 $ErrorActionPreference = 'Stop'
 
 $LogFile = Join-Path $PSScriptRoot 'fix-windows-driver.log'
+if ($Remove) { $LogFile = Join-Path $PSScriptRoot 'undo-windows-driver.log' }
 $Provider = 'FPV_Snowcatcher'
 $CertName = 'CN=FPV_Snowcatcher WinUSB setup (one-off)'
 $InfDir = Join-Path $env:windir 'INF'
@@ -284,17 +287,145 @@ function Get-OneOffCerts {
     }
 }
 
-function Remove-Everything {
-    $own = @(Get-OwnPackages '')
-    foreach ($o in $own) {
-        Write-Host ('Removing ' + $o + ' ...')
-        if (-not (Invoke-PnpUtil @('/delete-driver', $o, '/uninstall', '/force'))) {
-            Write-Host ('  pnputil could not remove it (exit code ' + $PnpCode + ').') -ForegroundColor Yellow
+function Get-Key([string]$inf) {
+    $m = [regex]::Match([IO.File]::ReadAllText((Join-Path $InfDir $inf)), '(?i)VID_[0-9A-F]{4}&PID_[0-9A-F]{4}(&MI_[0-9A-F]{2})?')
+    $m.Value.ToUpper()
+}
+
+# The three Windows Update settings that version 0.2 of this script changed, to stop driver downloads
+$WuKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+$WizardKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'
+$SearchKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching'
+
+function Get-Value([string]$path, [string]$name) {
+    $k = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+    if ($k) { $k.GetValue($name) }
+}
+
+# 'ours' if all three are as version 0.2 left them, 'other' if driver downloads are off some other way, else ''
+function Get-UpdatesOff {
+    $a = (Get-Value $WuKey 'ExcludeWUDriversInQualityUpdate') -eq 1
+    $b = (Get-Value $SearchKey 'SearchOrderConfig') -eq 0
+    $c = (Get-Value $WizardKey 'DriverUpdateWizardWuSearchEnabled') -eq 0
+    if ($a -and $b -and $c) { 'ours' } elseif ($a -or $b -or $c) { 'other' } else { '' }
+}
+
+# Back to how Windows comes: no policy, and automatic driver search on
+function Restore-Updates {
+    Remove-ItemProperty -Path $WuKey -Name 'ExcludeWUDriversInQualityUpdate' -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path $WizardKey -Name 'DriverUpdateWizardWuSearchEnabled' -ErrorAction SilentlyContinue
+    foreach ($path in $WuKey, $WizardKey) {
+        $k = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+        if ($k -and $k.ValueCount -eq 0 -and $k.SubKeyCount -eq 0) { Remove-Item -LiteralPath $path }
+    }
+    if (-not (Test-Path $SearchKey)) { New-Item -Path $SearchKey -Force | Out-Null }
+    Set-ItemProperty -Path $SearchKey -Name 'SearchOrderConfig' -Value 1 -Type DWord
+    Write-Host 'Windows Update downloads drivers again, as it does normally.'
+}
+
+# The undo: everything this script ever changed, this version or 0.2, in one go. Returns the exit code.
+#   - Windows Update's driver downloads back on, if version 0.2 turned them off
+#   - every WinUSB package made for the adapter taken away (this script's, and Zadig's and PlayRX's, or the adapter
+#     would stay on those), so that Windows goes back to its own driver
+#   - a one-off certificate, if a run was cut short before it was deleted
+function Undo-All {
+    $keys = @(Get-OwnPackages '' | ForEach-Object { Get-Key $_ })
+    if ($Id) {
+        $base = 'VID_' + $Id.ToUpper().Replace(':', '&PID_')
+        $keys = @($keys | Where-Object { $_ -like ($base + '*') }) + $base
+    } else {
+        $keys += @($Known.Keys)
+        $keys += @(Get-Adapters | Where-Object { $_.Service -eq 'WinUSB' } | ForEach-Object { $_.Key })
+    }
+    $jobs = @()
+    $listed = @()
+    foreach ($key in @($keys | Where-Object { $_ } | Select-Object -Unique)) {
+        $own = @(Get-OwnPackages $key)
+        $gone = @(Get-Packages $key | Where-Object {
+            ($_.Name -like 'oem*') -and ($listed -notcontains $_.Name) -and (($own -contains $_.Name) -or ($_.Provider -eq 'libwdi'))
+        })
+        if ($gone.Count -eq 0) { continue }
+        $listed += @($gone | ForEach-Object { $_.Name })
+        $name = 'USB adapter ' + $key
+        if ($Known.ContainsKey($key)) { $name = $Known[$key] }
+        $jobs += [pscustomobject]@{ Key = $key; Name = $name; Gone = $gone }
+    }
+    $updates = Get-UpdatesOff
+    $certs = @(Get-OneOffCerts)
+
+    if ($updates -eq 'other') {
+        Write-Host 'Driver downloads from Windows Update are limited on this PC, but not the way this script did it, so that'
+        Write-Host 'is left alone. To turn them on anyway: fix-windows-driver.cmd -Restore'
+        Write-Host ''
+    }
+    if ($jobs.Count -eq 0 -and $updates -ne 'ours' -and $certs.Count -eq 0) {
+        Write-Host 'Nothing to undo: no adapter has a WinUSB driver from this script, Zadig or PlayRX.' -ForegroundColor Green
+        return 0
+    }
+
+    Write-Host 'This will put Windows back to how it was:'
+    if ($updates -eq 'ours') {
+        Write-Host '  - Windows Update may download drivers again (version 0.2 of this script turned that off)'
+    }
+    foreach ($job in $jobs) {
+        Write-Host ('  - ' + $job.Name + ' becomes a normal Wi-Fi adapter again. Its WinUSB driver is removed:')
+        foreach ($g in $job.Gone) {
+            $by = 'this script'
+            if ($g.Provider -eq 'libwdi') { $by = 'Zadig or PlayRX' }
+            Write-Host ('      ' + $g.Name + ', from ' + $by)
         }
     }
-    Get-OneOffCerts | ForEach-Object { Remove-Item -LiteralPath $_.PSPath } # (none, unless a run was cut short)
-    Invoke-PnpUtil @('/scan-devices') | Out-Null
-    $own.Count
+    if ($certs.Count -gt 0) { Write-Host '  - the one-off certificate left by a run that was cut short is deleted' }
+    if ($jobs.Count -gt 0) { Write-Host 'FPV_Snowcatcher cannot use the adapter after this, until you run fix-windows-driver.cmd again.' }
+    Write-Host ''
+    if (-not $Yes) {
+        if ((Read-Host 'Go ahead? (y/n)') -notmatch '^(y|yes)$') {
+            Write-Host 'Nothing was changed.'
+            return 1
+        }
+    }
+
+    $code = 0
+    # first, so that Windows can look for a driver online when the adapter loses WinUSB
+    if ($updates -eq 'ours') { Restore-Updates }
+    foreach ($c in $certs) {
+        if ($c.HasPrivateKey) { Remove-Item -LiteralPath $c.PSPath -DeleteKey } else { Remove-Item -LiteralPath $c.PSPath }
+    }
+    foreach ($job in $jobs) {
+        foreach ($g in $job.Gone) {
+            Write-Host ('Removing ' + $g.Name + ' ...')
+            if (-not (Invoke-PnpUtil @('/delete-driver', $g.Name, '/uninstall', '/force'))) {
+                Write-Host ('  pnputil could not remove it (exit code ' + $PnpCode + ').') -ForegroundColor Yellow
+                $code = 1
+            }
+        }
+    }
+    if ($jobs.Count -gt 0) { [void](Invoke-PnpUtil @('/scan-devices')) }
+    Write-Host ''
+    foreach ($job in $jobs) {
+        $dev = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object {
+            $_.InstanceId.ToUpper().StartsWith('USB\' + $job.Key + '\')
+        }) | Select-Object -First 1
+        if (-not $dev) {
+            Write-Host ($job.Name + ': next time you plug it in, Windows chooses its own driver.') -ForegroundColor Green
+            continue
+        }
+        $svc = Wait-Driver $dev.InstanceId 25
+        if ($svc -eq 'WinUSB') {
+            Write-Host ($job.Name + ' still has a WinUSB driver. Unplug it, plug it in again, and run this once more.') -ForegroundColor Yellow
+            $code = 1
+        } elseif ($svc) {
+            $inf = [string](Get-Prop $dev.InstanceId 'DEVPKEY_Device_DriverInfPath')
+            Write-Host ($job.Name + ' has its Wi-Fi driver again: ' + $svc + ', ' + $inf) -ForegroundColor Green
+        } else {
+            Write-Host ($job.Name + ': WinUSB is gone, but this PC has no Wi-Fi driver for it at the moment.') -ForegroundColor Yellow
+            Write-Host '  Settings > Windows Update > Check for updates (look under Optional updates too), or install the one'
+            Write-Host '  from the adapter maker''s website.'
+        }
+    }
+    Write-Host ''
+    if ($code -eq 0) { Write-Host 'Done: everything is undone.' -ForegroundColor Green }
+    $code
 }
 
 Write-Host 'FPV_Snowcatcher: WinUSB driver for the adapter' -ForegroundColor Cyan
@@ -302,18 +433,13 @@ Write-Host ('Windows ' + [Environment]::OSVersion.Version)
 Write-Host ''
 
 if ($Restore) {
-    Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ExcludeWUDriversInQualityUpdate' -ErrorAction SilentlyContinue
-    Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching' -Name 'DriverUpdateWizardWuSearchEnabled' -ErrorAction SilentlyContinue
-    Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching' -Name 'SearchOrderConfig' -Value 1 -Type DWord
-    Write-Host 'Windows Update may download drivers again.'
-    Finish 0
+    Restore-Updates
+    if (-not $Remove) { Finish 0 }
 }
 
 if ($Remove) {
-    $n = Remove-Everything
-    if ($n -eq 0) { Write-Host 'This script has no driver package on this PC.' }
-    else { Write-Host 'Done. Unplug the adapter and plug it in again: Windows gives it its Wi-Fi driver.' -ForegroundColor Green }
-    Finish 0
+    $result = @(Undo-All)[-1]
+    Finish $result
 }
 
 $found = @(Get-Adapters)
@@ -377,7 +503,7 @@ Write-Host ''
 Write-Host ('This will give ' + $name + ' the WinUSB driver, so that Windows keeps it there:')
 Write-Host '  - a small driver package for this adapter only, using Windows'' own WinUSB driver'
 Write-Host '  - a one-off certificate to sign it, trusted only while it is installed, then deleted'
-Write-Host 'The adapter stops working as Wi-Fi on this PC. To undo: fix-windows-driver.cmd -Remove'
+Write-Host 'The adapter stops working as Wi-Fi on this PC. To undo: double-click undo-windows-driver.cmd'
 Write-Host ''
 if (-not $Yes) {
     if ((Read-Host 'Go ahead? (y/n)') -notmatch '^(y|yes)$') {

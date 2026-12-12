@@ -15,7 +15,7 @@ Getting started
    fix-windows-driver.cmd in this folder. Windows asks for administrator rights: click Yes.
    It shows the adapter and what it will do, and asks first. No other program is needed.
    Don't choose the adapter this PC gets its internet from: with WinUSB it no longer works as
-   Wi-Fi. To undo: "fix-windows-driver.cmd -Remove" in a command prompt here.
+   Wi-Fi. To put Windows back to how it was: double-click undo-windows-driver.cmd.
    If the app ever says Windows is using its Wi-Fi driver, close it and run this again.
 
 3. Plug the adapter into a USB 3 port (blue or marked SS; on a desktop or mini PC, a rear port;

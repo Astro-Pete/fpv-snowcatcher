@@ -21,7 +21,7 @@ you fly with goggles.
 It is a Rust port of [fpvDROID](https://github.com/Auburn/fpvDROID), which does the same on an Android phone, and of
 the projects it builds on (see [Credits](#credits)).
 
-📖 **[User Guide (PDF)](docs/user-guide/FPV_Snowcatcher%20V0.2%20User%20Guide.pdf)**: installing, the
+📖 **[User Guide (PDF)](docs/user-guide/FPV_Snowcatcher%20V0.3%20User%20Guide.pdf)**: installing, the
 WinUSB driver, USB 3, every feature and troubleshooting.
 
 ## Features
@@ -93,7 +93,8 @@ Want to check your adapter first? The [kepyur web app](https://gilankpam.github.
    `C:\FPV_Snowcatcher`.
 2. Give the adapter the **WinUSB** driver, once: plug it in and double-click `fix-windows-driver.cmd` in the app's
    folder. It shows the adapter and what it will do, and asks first; no other program is needed. Don't choose the
-   adapter the PC gets its internet from: with WinUSB it no longer works as Wi-Fi (`-Remove` undoes it).
+   adapter the PC gets its internet from: with WinUSB it no longer works as Wi-Fi.
+   `undo-windows-driver.cmd` puts Windows back to how it was.
 3. Plug the adapter into a **USB 3** port, power the drone and double-click `fpv-snowcatcher.exe`. If SmartScreen
    warns about an unrecognised app: **More info**, then **Run anyway**.
 
@@ -161,7 +162,7 @@ port** (blue or marked SS; on a desktop, a rear port; no hub or extension lead),
 | Q | Quit |
 
 Recordings go to **Movies/FPV DVR** (Mac) or **Videos\FPV DVR** (Windows) unless you choose another folder. The
-[User Guide](docs/user-guide/FPV_Snowcatcher%20V0.2%20User%20Guide.pdf) covers everything else.
+[User Guide](docs/user-guide/FPV_Snowcatcher%20V0.3%20User%20Guide.pdf) covers everything else.
 
 > Fly safely: follow your local rules for flying by video. In the UK, FPV flying generally needs a competent
 > observer next to you.

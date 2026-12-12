@@ -4,6 +4,8 @@ Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_u
 Created: 2026-12-11 15:20 (UTC)
 Last modified: 2026-12-12 11:48 (UTC)
 Change log:
+  2026-12-12 12:24 - Section 4.3: undo-windows-driver.cmd puts Windows back to how it was
+  2026-12-12 12:22 - Version 0.3
   2026-12-12 11:48 - Section 4.3 rewritten: fix-windows-driver.cmd sets up WinUSB by itself, Zadig not needed
   2026-12-12 10:51 - Find adapters and adding a USB ID (6.4); T5U Plus; probe's new output
   2026-12-11 22:50 - Still weave off by default (it froze the picture now and then on an older PC)
@@ -138,15 +140,26 @@ Windows normally gives the adapter its Wi-Fi driver. FPV_Snowcatcher needs Windo
 4. It says what it will do, and asks **Go ahead? (y/n)**. Type **y** and press Enter. Anything else changes nothing.
 5. **Done: the adapter is on WinUSB and stays there** means it worked: start FPV_Snowcatcher.
 
-That covers every USB port, on both USB 2 and USB 3. While it has WinUSB, the adapter doesn't work as Wi-Fi on that PC; `-Remove` undoes it.
+That covers every USB port, on both USB 2 and USB 3. While it has WinUSB, the adapter doesn't work as Wi-Fi on that PC. To undo it, see below.
 
 | Run it as | What it does |
 |---|---|
 | `fix-windows-driver.cmd` | Sets up WinUSB, as above (asks first) |
 | `fix-windows-driver.cmd -Check` | Only lists the adapters and their drivers; changes nothing |
 | `fix-windows-driver.cmd -Id 2357:0116` | Sets up this adapter, by its USB ID (Find adapters shows it, section 6.4), even if it isn't plugged in |
-| `fix-windows-driver.cmd -Remove` | Undoes it: the adapter is a Wi-Fi adapter again |
-| `fix-windows-driver.cmd -Restore` | Lets Windows Update download drivers again. Only needed if you ran the script from version 0.2 or earlier, which stopped it |
+| `undo-windows-driver.cmd` | Puts Windows back to how it was (see below; asks first) |
+| `fix-windows-driver.cmd -Restore` | Only turns Windows Update's driver downloads back on, however they were turned off. `undo-windows-driver.cmd` already does this if the script from version 0.2 turned them off |
+
+#### Putting Windows Back to How It Was
+
+Close the app, plug the adapter in and double-click **undo-windows-driver.cmd** in the app's folder. It lists what it will do, asks once, and then:
+
+- **The adapter is a normal Wi-Fi adapter again.** Its WinUSB drivers are removed, including any from Zadig or PlayRX, and Windows goes back to its own driver. Other devices' Zadig drivers, such as an RTL-SDR dongle's, are left alone.
+- **Windows Update downloads drivers again,** if the script from version 0.2 turned that off. A setting made some other way, such as by your company, is left alone.
+
+The script from version 0.2 could also delete a Realtek driver that Windows Update or TP-Link's installer had added. Nothing can bring back a deleted copy, but Windows can download it again: if the adapter has no Wi-Fi driver afterwards, choose **Settings > Windows Update > Check for updates** (look under Optional updates too), or install the one from the adapter maker's website. The script in this version removes no Wi-Fi drivers.
+
+If you plan to delete the app, run this first. To use the adapter with the app again, run `fix-windows-driver.cmd`.
 
 Each run writes **fix-windows-driver.log** next to the script, which is useful to send with a question. The script is also in the source code, in `packaging\windows\`, and building from source copies it next to the exe.
 
@@ -562,7 +575,7 @@ The program has a few extra commands for checking and testing. Run them in Termi
 | `record MHZ NAME` | Records the raw radio signal (for developers: about 160 MB a second) |
 | `engine-test`, `d3d-test` | Developer tests of the USB stream with and without drawing |
 
-The Windows folder also has double-click versions of some tests: `bench-windows.cmd`, `usb-test-windows.cmd`, `engine-test-windows.cmd` and `window-test-windows.cmd`. Next to the exe, `fix-windows-driver.cmd` gives the adapter the WinUSB driver (section 4.3).
+The Windows folder also has double-click versions of some tests: `bench-windows.cmd`, `usb-test-windows.cmd`, `engine-test-windows.cmd` and `window-test-windows.cmd`. Next to the exe, `fix-windows-driver.cmd` gives the adapter the WinUSB driver and `undo-windows-driver.cmd` takes it away again (section 4.3).
 
 ---
 
@@ -624,12 +637,12 @@ FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects a
 
 ## 16. Change History
 
-### 16.1 Since Version 0.2
+### 16.1 Version 0.3
 
 - Any RTL8812BU adapter is found by its chip, whatever its USB ID.
 - Find adapters, in the settings: what is plugged in, whether it can be used, choosing one, and adding one by its USB ID.
 - TP-Link Archer T5U Plus tested.
-- On Windows, `fix-windows-driver.cmd` now sets up the WinUSB driver by itself, so that it stays: Zadig is no longer needed.
+- On Windows, `fix-windows-driver.cmd` now sets up the WinUSB driver by itself, so that it stays: Zadig is no longer needed. `undo-windows-driver.cmd` puts Windows back to how it was.
 - The window stays dark when the computer uses its light appearance, and the settings scroll in a small window.
 
 ### 16.2 Version 0.2

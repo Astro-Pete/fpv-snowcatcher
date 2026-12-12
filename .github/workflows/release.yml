@@ -49,7 +49,7 @@ jobs:
           $tokens = $null; $errs = $null
           [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path packaging\windows\fix-windows-driver.ps1), [ref]$tokens, [ref]$errs)
           if ($errs.Count -gt 0) { $errs | Out-Host; throw "fix-windows-driver.ps1 does not parse" }
-          Copy-Item packaging\windows\fix-windows-driver.ps1, packaging\windows\fix-windows-driver.cmd $dist
+          Copy-Item packaging\windows\fix-windows-driver.ps1, packaging\windows\fix-windows-driver.cmd, packaging\windows\undo-windows-driver.cmd $dist
           Copy-Item "docs\user-guide\FPV_Snowcatcher V*.pdf" "$dist\FPV_Snowcatcher User Guide.pdf"
           # a windowed program: PowerShell does not wait for one (or set $LASTEXITCODE), so wait for it here,
           # its output in a file (the exe writes to redirected output)

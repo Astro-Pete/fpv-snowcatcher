@@ -4,7 +4,7 @@ name: Driver script test
 
 on:
   push:
-    paths: ["packaging/windows/*fix-windows-driver*", ".github/workflows/driver-script.yml"]
+    paths: ["packaging/windows/*-windows-driver*", ".github/workflows/driver-script.yml"]
   workflow_dispatch:
 
 permissions:

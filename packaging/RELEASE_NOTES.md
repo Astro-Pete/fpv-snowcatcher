@@ -18,15 +18,16 @@ Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core
 2. Open it once. The app isn't notarized by Apple (it's free software without an Apple developer account), so macOS blocks it the first time: click **Done**, then go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. Only needed once.
 3. Plug the adapter into a USB 3 or USB-C port and power the drone. If macOS asks to allow the accessory to connect, click **Allow**.
 
-### New since 0.2.0
+### New in 0.3.0
 
 - **Any RTL8812BU adapter is recognised by its chip**, whatever USB ID its maker gave it.
 - **Find adapters** (in the settings): lists the USB Wi-Fi adapters plugged in and whether each can be used, changes to another one, and can add one by its USB ID. On Windows an adapter still needs the WinUSB driver first.
 - **TP-Link Archer T5U Plus** tested on Mac and Windows.
-- **No more Zadig on Windows:** `fix-windows-driver.cmd` now sets up the WinUSB driver by itself, for any adapter, so that it stays on every port. Windows has its own Realtek driver for some adapters, which kept replacing Zadig's. It removes nothing, no longer touches Windows Update (`-Restore` turns driver downloads back on if the old script stopped them), and `-Remove` undoes it.
+- **No more Zadig on Windows:** `fix-windows-driver.cmd` now sets up the WinUSB driver by itself, for any adapter, so that it stays on every port. Windows has its own Realtek driver for some adapters, which kept replacing Zadig's. It removes no other driver and no longer touches Windows Update.
+- **Undo:** `undo-windows-driver.cmd` puts Windows back to how it was: the adapter gets its Wi-Fi driver back, and Windows Update downloads drivers again if the 0.2.0 script had turned that off.
 - The window stays dark when the computer uses its light appearance (text was hard to read), and the settings scroll in a small window.
 
-### New in 0.2.0
+### In 0.2.0
 
 - **Settings panel** (⚙ or O): brightness, contrast, saturation, black and white (C), smooth or sharp scaling, sparkle repair, adaptive comb, smooth lines and the gain, all changed while the picture runs and remembered.
 - **Screenshots** (📷 or P) as PNG or JPG, at 4:3, into the recording folder.

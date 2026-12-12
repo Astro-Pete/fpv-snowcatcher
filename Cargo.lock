@@ -1216,7 +1216,7 @@ dependencies = [
 
 [[package]]
 name = "fpv-d3d"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -1230,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "fpv-dsp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "log",
  "num-complex",
@@ -1238,7 +1238,7 @@ dependencies = [
 
 [[package]]
 name = "fpv-dvr"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "crossbeam-channel",
@@ -1253,7 +1253,7 @@ dependencies = [
 
 [[package]]
 name = "fpv-radio"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crossbeam-channel",
  "fpv-dsp",
@@ -1266,7 +1266,7 @@ dependencies = [
 
 [[package]]
 name = "fpv-snowcatcher"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2973,7 +2973,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "replay"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3010,7 +3010,7 @@ dependencies = [
 
 [[package]]
 name = "rtl8822b"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "log",
  "nusb",
@@ -3212,7 +3212,7 @@ dependencies = [
 
 [[package]]
 name = "sim"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4513,7 +4513,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wsdr"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "log",
  "num-complex",

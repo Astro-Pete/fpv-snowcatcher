@@ -28,6 +28,7 @@ function Own-Packages {
 # A signed driver package for the adapter's ID that does nothing (no service), with a given date
 function Add-Rival([string]$name, [string]$date) {
     $d = Join-Path $Tmp $name
+    if (Test-Path $d) { Remove-Item -Recurse -Force $d }
     New-Item -ItemType Directory -Force "$d\p" | Out-Null
     $inf = @"
 [Version]
@@ -141,12 +142,49 @@ Check 'fix: and one dated years later' ((Chosen 'a4') -eq 'FPV_Snowcatcher')
 Check 'run again: replaces its package, not a second one' (((Run-Fix @('-Id', '2357:0116', '-Yes')) -eq 0) -and ((Own-Packages).Count -eq 1))
 Check '-Check runs' ((Run-Fix @('-Check', '-Yes')) -eq 0)
 
-# undo
+# undo: back to how it was, also after Zadig (provider libwdi, dated to win if it were left) and version 0.2 of the
+# script, which turned off driver downloads with these three settings
+$wu = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+$wizard = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'
+$search = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching'
+function Set-Dword([string]$path, [string]$name, [int]$value) {
+    if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+    Set-ItemProperty -Path $path -Name $name -Value $value -Type DWord
+}
+function Read-Updates {
+    $v = @()
+    foreach ($x in @($wu, 'ExcludeWUDriversInQualityUpdate'), @($search, 'SearchOrderConfig'), @($wizard, 'DriverUpdateWizardWuSearchEnabled')) {
+        $k = Get-Item -LiteralPath $x[0] -ErrorAction SilentlyContinue
+        $n = $null
+        if ($k) { $n = $k.GetValue($x[1]) }
+        if ($null -eq $n) { $v += '-' } else { $v += [string]$n }
+    }
+    $v -join ' '
+}
+Write-Host ('      Windows Update settings at the start: ' + (Read-Updates))
+$other = 'VID_0BDA&PID_2838' # an RTL-SDR dongle on Zadig's driver, which is none of the script's business
+Add-Rival 'libwdi' '06/02/2036'
+$mine = $Key
+$Key = $other
+Add-Rival 'libwdi' '06/02/2012'
+$Key = $mine
+Set-Dword $wu 'ExcludeWUDriversInQualityUpdate' 1
+Set-Dword $search 'SearchOrderConfig' 0
+Set-Dword $wizard 'DriverUpdateWizardWuSearchEnabled' 0
+Check 'the undo runs' ((Run-Fix @('-Remove', '-Yes')) -eq 0)
+Check 'undo: the package is gone' ((Own-Packages).Count -eq 0)
+Check 'undo: Windows Update settings are as Windows comes' ((Read-Updates) -eq '- 1 -')
+Check 'undo: the Wi-Fi-like driver is used, not WinUSB' ((Chosen 'a5') -eq 'FutureRealtek')
+$left = @(Get-ChildItem "$env:windir\INF\oem*.inf" | Where-Object { (Get-Content $_.FullName -Raw) -like ('*' + $other + '*') })
+Check 'undo: another device''s Zadig driver is left alone' ($left.Count -eq 1)
+Check 'undo again: nothing left to do' ((Run-Fix @('-Remove', '-Yes')) -eq 0)
+Set-Dword $wu 'ExcludeWUDriversInQualityUpdate' 1
 [void](Run-Fix @('-Remove', '-Yes'))
-Check '-Remove takes away the package' ((Own-Packages).Count -eq 0)
-Check 'after -Remove the other driver is used again' ((Chosen 'a5') -ne 'FPV_Snowcatcher')
+Check 'undo: a policy the script did not set is left alone' ((Read-Updates) -eq '1 1 -')
+Check '-Restore turns driver downloads back on anyway' (((Run-Fix @('-Restore', '-Yes')) -eq 0) -and ((Read-Updates) -eq '- 1 -'))
 $log = Get-Content (Join-Path $PSScriptRoot 'fix-windows-driver.log') -Raw
-Check 'the log has no user or PC name' (($log -notmatch '(?m)^(Username|Machine)\s*:') -and ($log.Length -gt 100))
+$log += Get-Content (Join-Path $PSScriptRoot 'undo-windows-driver.log') -Raw
+Check 'the logs have no user or PC name' (($log -notmatch '(?m)^(Username|Machine)\s*:') -and ($log.Length -gt 100))
 
 if ($script:Failed) {
     Write-Host "`n$($script:Failed) failed. From Windows' driver log:"

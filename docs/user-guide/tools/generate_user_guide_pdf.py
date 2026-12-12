@@ -32,7 +32,7 @@ from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT
 BASE = Path(__file__).resolve().parents[1]
 MD_PATH = BASE / "FPV_Snowcatcher User Guide.md"
 ASSETS = BASE / "assets"
-VERSION = "0.2"
+VERSION = "0.3"
 OUT_PDF = BASE / f"FPV_Snowcatcher V{VERSION} User Guide.pdf"
 OUT_PDF.parent.mkdir(parents=True, exist_ok=True)
 

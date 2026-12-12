@@ -11,8 +11,8 @@ FPV_Snowcatcher on Windows 10 / 11
 
 3. Give the adapter the WinUSB driver (once): plug it into a USB 3 port (blue, or marked SS)
    and double-click  packaging\windows\fix-windows-driver.cmd . It shows what it will do and
-   asks first. Don't choose the adapter this PC gets its internet from. To undo, run it with
-   -Remove (user guide, section 4.3).
+   asks first. Don't choose the adapter this PC gets its internet from. To undo,
+   double-click undo-windows-driver.cmd beside it (user guide, section 4.3).
 
 4. Build: double-click  build-windows.cmd  in this folder.
    A black window opens and shows the build. The first build takes several minutes.
