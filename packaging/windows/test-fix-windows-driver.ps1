@@ -60,61 +60,63 @@ AddService = ,2
 
 Add-Type -TypeDefinition @"
 using System;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
-using System.Threading;
-public static class SwDev {
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct Info {
-        public uint cbSize;
-        [MarshalAs(UnmanagedType.LPWStr)] public string instance;
-        public IntPtr hardwareIds;
-        public IntPtr compatibleIds;
-        public IntPtr container;
-        public uint caps;
-        [MarshalAs(UnmanagedType.LPWStr)] public string description;
-        [MarshalAs(UnmanagedType.LPWStr)] public string location;
-        public IntPtr security;
+using System.Text;
+// A device that exists only in Windows' device list, with a hardware ID of our choosing
+public static class StandIn {
+    [StructLayout(LayoutKind.Sequential)]
+    struct Data { public int size; public Guid cls; public uint inst; public IntPtr reserved; }
+    [DllImport("setupapi.dll", SetLastError = true)]
+    static extern IntPtr SetupDiCreateDeviceInfoList(ref Guid cls, IntPtr wnd);
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool SetupDiCreateDeviceInfoW(IntPtr set, string name, ref Guid cls, string description, IntPtr wnd, uint flags, ref Data d);
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool SetupDiSetDeviceRegistryPropertyW(IntPtr set, ref Data d, uint prop, byte[] buf, int len);
+    [DllImport("setupapi.dll", SetLastError = true)]
+    static extern bool SetupDiCallClassInstaller(uint what, IntPtr set, ref Data d);
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool SetupDiGetDeviceInstanceIdW(IntPtr set, ref Data d, StringBuilder id, int len, IntPtr need);
+    [DllImport("setupapi.dll", SetLastError = true)]
+    static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
+    [DllImport("newdev.dll", SetLastError = true)]
+    static extern bool DiInstallDevice(IntPtr wnd, IntPtr set, ref Data d, IntPtr driver, uint flags, out bool reboot);
+    static void Must(bool ok, string what) {
+        if (!ok) { int e = Marshal.GetLastWin32Error(); throw new Exception(what + ": 0x" + e.ToString("x8") + " " + new Win32Exception(e).Message); }
     }
-    [UnmanagedFunctionPointer(CallingConvention.StdCall, CharSet = CharSet.Unicode)]
-    delegate void Created(IntPtr dev, int hr, IntPtr ctx, [MarshalAs(UnmanagedType.LPWStr)] string id);
-    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
-    static extern int SwDeviceCreate(string enumerator, string parent, ref Info info, uint n, IntPtr props, Created cb, IntPtr ctx, out IntPtr dev);
-    [DllImport("cfgmgr32.dll")]
-    static extern void SwDeviceClose(IntPtr dev);
-    public static IntPtr Handle;
-    static Created keep;
-    public static string Make(string name, string hardwareId) {
-        var done = new ManualResetEvent(false);
-        string made = null; int result = 0;
-        var i = new Info();
-        i.cbSize = (uint)Marshal.SizeOf(typeof(Info));
-        i.instance = name;
-        i.hardwareIds = Marshal.StringToHGlobalUni(hardwareId + "\0\0");
-        i.caps = 0x8 | 0x2 | 0x1;
-        i.description = "FPV_Snowcatcher test device";
-        keep = (d, hr, c, id) => { result = hr; made = id; done.Set(); };
-        int r = SwDeviceCreate("FPVTEST", "HTREE\\ROOT\\0", ref i, 0, IntPtr.Zero, keep, IntPtr.Zero, out Handle);
-        if (r < 0) throw new Exception("SwDeviceCreate: 0x" + r.ToString("x8"));
-        if (!done.WaitOne(60000)) throw new Exception("the test device did not appear");
-        if (result < 0) throw new Exception("test device: 0x" + result.ToString("x8"));
-        return made;
+    public static string Note = "";
+    public static string Make(string hardwareId) {
+        Guid cls = new Guid("88BAE032-5A81-49f0-BC3D-A4FF138216D6");
+        IntPtr set = SetupDiCreateDeviceInfoList(ref cls, IntPtr.Zero);
+        Data d = new Data();
+        d.size = Marshal.SizeOf(typeof(Data));
+        Must(SetupDiCreateDeviceInfoW(set, "FPVTEST", ref cls, "FPV_Snowcatcher test device", IntPtr.Zero, 1, ref d), "create");
+        byte[] ids = Encoding.Unicode.GetBytes(hardwareId + "\0\0");
+        Must(SetupDiSetDeviceRegistryPropertyW(set, ref d, 1, ids, ids.Length), "hardware ID");
+        Must(SetupDiCallClassInstaller(0x19, set, ref d), "register");
+        var id = new StringBuilder(400);
+        Must(SetupDiGetDeviceInstanceIdW(set, ref d, id, id.Capacity, IntPtr.Zero), "instance");
+        // no driver named: Windows picks the best match itself, as for a newly plugged-in device
+        bool reboot;
+        bool ok = DiInstallDevice(IntPtr.Zero, set, ref d, IntPtr.Zero, 0, out reboot);
+        Note = ok ? "installed" : "install: 0x" + Marshal.GetLastWin32Error().ToString("x8");
+        SetupDiDestroyDeviceInfoList(set);
+        return id.ToString();
     }
-    public static void Close() { if (Handle != IntPtr.Zero) { SwDeviceClose(Handle); Handle = IntPtr.Zero; } }
 }
 "@
 
 # Plugs in a new stand-in adapter and returns the provider of the driver Windows gave it
 function Chosen([string]$name) {
-    $id = [SwDev]::Make($name, "USB\$Key")
+    $id = [StandIn]::Make("USB\$Key")
     $p = $null
-    for ($i = 0; $i -lt 60 -and -not $p; $i++) {
+    for ($i = 0; $i -lt 20 -and -not $p; $i++) {
         Start-Sleep -Milliseconds 500
         $p = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_DriverProvider' -ErrorAction SilentlyContinue).Data
     }
     $inf = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_DriverInfPath' -ErrorAction SilentlyContinue).Data
     $rank = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_DriverRank' -ErrorAction SilentlyContinue).Data
-    Write-Host ("      $name ($id): $p, $inf, rank " + ('0x{0:x8}' -f $rank))
-    [SwDev]::Close()
+    Write-Host ("      $name ($id, $([StandIn]::Note)): $p, $inf, rank " + ('0x{0:x8}' -f $rank))
     & pnputil.exe /remove-device $id | Out-Null
     $p
 }
