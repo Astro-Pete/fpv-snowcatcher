@@ -42,6 +42,8 @@ echo "== packaging"
 rm -rf "$DIST"
 mkdir -p "$DIST/firmware"
 install -m 755 target/release/fpv-snowcatcher "$DIST/"
+# without the debugging symbols the release build keeps for profiling: about a quarter of the size
+strip "$DIST/fpv-snowcatcher"
 install -m 644 "$FW" firmware/LICENCE.rtlwifi-firmware.txt "$DIST/firmware/"
 install -m 755 packaging/linux/setup-linux.sh "$DIST/"
 install -m 644 packaging/linux/README.txt LICENSE NOTICE.md "$DIST/"
