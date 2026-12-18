@@ -257,7 +257,7 @@ rules. A laptop screen is a single point of failure, so test the app's fault beh
 
 ## 5. Status and to-do list
 
-Released: v0.1.0, v0.1.1, v0.2.0 (2026-12-11), v0.3.0 and v0.3.1 (2026-12-12), with ready-made Windows and macOS downloads built by GitHub
+Released: v0.1.0, v0.1.1, v0.2.0 (2026-12-11), v0.3.0 and v0.3.1 (2026-12-12), v0.4.0 (2026-12-18, Linux), with ready-made Windows, macOS and Linux downloads built by GitHub
 Actions from a `v*` tag. Tested on an M-series Mac, a Ryzen 7 mini PC (Windows 11) and an older Intel i7 with a
 GTX 1060 (Windows 10).
 
@@ -267,7 +267,19 @@ both TP-Link adapters, switching between them while streaming, and the driver fi
 Windows driver: `fix-windows-driver` makes its own WinUSB package with a better feature score, because Windows' built-in
 netrtwlanu.inf (2019) ties with Zadig's (2012) and wins by date.
 
+New in v0.4.0: Linux (x64 and arm64, built on Ubuntu 22.04). Tested on Ubuntu 26.04 live USB (i7 + GTX 1060, nouveau)
+and a Raspberry Pi 5 8 GB (Raspberry Pi OS Bookworm). setup-linux.sh: udev rule (uaccess, plugdev), rtw88_8822bu /
+88x2bu blacklisted, menu entry; --remove, --check, --id; tested in CI. OpenGL (glow) is the Linux default: Vulkan
+froze every few seconds on nouveau (FIFO present) and drew broken menus on the Pi's V3DV. Pi 5: bench 1.28x with one
+antenna (demod 77%, decoder 57% + 78%); live DSP load 107-163% with both: only just usable with one antenna.
+
 To do in a later update (none are needed now):
+
+- **Raspberry Pi 5 speed** (needs about 1.3x more): a build for its Cortex-A76 (`-C target-cpu=cortex-a76`, separate
+  from the generic arm64 one); lighter decoder defaults when the speed test is close; one antenna automatically when
+  two cannot keep up (useful on slow PCs too); a 20 MHz capture, if the streamer delivers 20 MS/s at 20 MHz bandwidth
+  (half the demodulation, but the carrier must sit within +-10 MHz of the tuned channel). An AI accelerator (Hailo)
+  cannot help: it runs only quantised neural networks.
 
 - **Next version: MediaTek MT7921AU adapters** (0e8d:7961, many Wi-Fi 6 sticks), once there is one to test with.
   By the projects' own documentation (not tested here) it streams 14-bit IQ continuously over USB 3: up to 80 MS/s,

@@ -2,8 +2,9 @@
 File: FPV_Snowcatcher User Guide.md
 Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_user_guide_pdf.py builds it)
 Created: 2026-12-11 15:20 (UTC)
-Last modified: 2026-12-12 14:25 (UTC)
+Last modified: 2026-12-18 15:24 (UTC)
 Change log:
+  2026-12-18 15:24 - Version 0.4: Linux PCs and the Raspberry Pi 5 (sections 2.2, 5.4 to 5.7, 13, 14.1, 14.2)
   2026-12-12 14:25 - Section 14.3: the adapter stays on USB 2 or disappears; section 6 brought up to date
   2026-12-12 14:02 - Version 0.3.1: the app switches the adapter to USB 3 after every replug
   2026-12-12 13:39 - Sections 4.3 and 6.2: unplug the adapter for 10 seconds if it stays on USB 2
@@ -29,13 +30,13 @@ Change log:
 
 # FPV_Snowcatcher — User Guide
 
-Version: 0.2
+Version: 0.4
 
 ---
 
 ## 1. What FPV_Snowcatcher Does
 
-FPV_Snowcatcher shows the video from an **analog 5.8 GHz FPV drone** on a Mac or Windows PC, live and full screen, and records it to video files (a DVR).
+FPV_Snowcatcher shows the video from an **analog 5.8 GHz FPV drone** on a Mac, a Windows PC or a Linux computer, live and full screen, and records it to video files (a DVR).
 
 It needs no FPV receiver module. A cheap **RTL8812BU USB Wi-Fi adapter** is used as a radio receiver instead: a small program loaded onto the adapter's own processor streams the raw radio signal to the computer, about 320 MB a second over USB 3, and the app turns that signal into the PAL or NTSC picture in software.
 
@@ -59,7 +60,7 @@ Any adapter with the **Realtek RTL8812BU** chip. The app asks each adapter's chi
 
 | Adapter | USB ID | Notes |
 |---|---|---|
-| TP-Link Archer T3U Plus | 2357:0138 | Tested with this app (Mac and Windows) |
+| TP-Link Archer T3U Plus | 2357:0138 | Tested with this app (Mac, Windows and Linux) |
 | TP-Link Archer T5U Plus | 2357:0116 | Tested with this app (Mac and Windows) |
 | TP-Link Archer T4U v3 | 2357:0115 | Used by the upstream projects |
 | TP-Link Archer T3U | 2357:012d | Used by the upstream projects |
@@ -69,14 +70,14 @@ Any adapter with the **Realtek RTL8812BU** chip. The app asks each adapter's chi
 
 ### 2.2 The Computer
 
-| | Mac | Windows |
-|---|---|---|
-| System | macOS on Apple silicon (tested); Intel Macs should build too | Windows 10 or 11, 64-bit |
-| Processor | Any Apple silicon Mac | AVX2 support: every AMD Ryzen, Intel Core from 2013 on, Intel N100. Some older or budget Celeron, Pentium and Atom chips cannot run it |
-| USB | A USB 3 (or USB-C) port | A USB 3 port: blue, or marked SS. A rear port on desktops and mini PCs |
-| Driver | None needed | The WinUSB driver, installed once (section 4.3) |
+| | Mac | Windows | Linux |
+|---|---|---|---|
+| System | macOS 12 or later, Apple silicon (tested) or Intel | Windows 10 or 11, 64-bit | 64-bit: Ubuntu 22.04 or newer (tested on 26.04), Debian 12 or newer, Raspberry Pi OS (64-bit) |
+| Processor | Any Apple silicon Mac | AVX2 support: every AMD Ryzen, Intel Core from 2013 on, Intel N100. Some older or budget Celeron, Pentium and Atom chips cannot run it | A PC: AVX2, as for Windows. A Raspberry Pi 5 runs it, but only just fast enough (section 5.6) |
+| USB | A USB 3 (or USB-C) port | A USB 3 port: blue, or marked SS. A rear port on desktops and mini PCs | A USB 3 port (blue) |
+| Driver | None needed | The WinUSB driver, installed once (section 4.3) | None, but `setup-linux.sh` once (section 5.5) |
 
-The app uses about three quarters of one processor core to decode the picture. The Windows build includes a speed test (section 4.6).
+The app uses about three quarters of one processor core to decode the picture. Every version has a speed test (section 4.6).
 
 ### 2.3 The Drone
 
@@ -202,11 +203,11 @@ Double-click **bench-windows.cmd** (no adapter needed). It decodes a test signal
 
 ---
 
-## 5. Installing on macOS
+## 5. Installing on macOS or Linux
 
-There are two ways: the **ready-made download** (section 5.1), or **building it from its source code** (sections 5.2 and 5.3). No driver is needed on a Mac.
+On a Mac there are two ways: the **ready-made download** (section 5.1), or **building it from its source code** (sections 5.2 and 5.3). No driver is needed on a Mac. Linux is in sections 5.4 to 5.7.
 
-### 5.1 The Ready-Made Download
+### 5.1 The Ready-Made Download (Mac)
 
 1. Open [the latest release](https://github.com/Astro-Pete/fpv-snowcatcher/releases/latest) on GitHub and download **FPV_Snowcatcher-…-macos-universal.zip**. It is one app for Apple silicon and Intel Macs, for macOS 12 or later.
 2. Unzip it and drag **FPV_Snowcatcher.app** into **Applications**.
@@ -214,12 +215,12 @@ There are two ways: the **ready-made download** (section 5.1), or **building it 
 
 The zip also holds a `README.txt` and this guide. The app contains the adapter's Realtek firmware with Realtek's licence for it.
 
-### 5.2 One-Off Installs (Building It Yourself)
+### 5.2 One-Off Installs (Building It Yourself on a Mac)
 
 1. **Xcode command line tools**: in Terminal run `xcode-select --install` and follow the prompts.
 2. **Rust**: from [rustup.rs](https://rustup.rs), run the install command it shows in Terminal and accept the defaults.
 
-### 5.3 Building the App
+### 5.3 Building the Mac App
 
 In Terminal:
 
@@ -234,6 +235,72 @@ This builds **FPV_Snowcatcher.app** and copies it into **Applications** (leave o
 Start it from Applications or Launchpad like any app. An app you build yourself opens without the warning in section 5.1; a copy given to another Mac needs the **Open Anyway** step there.
 
 When the adapter is first plugged in, macOS may ask whether to allow the accessory to connect: click **Allow**.
+
+### 5.4 The Ready-Made Download (Linux)
+
+1. Open [the latest release](https://github.com/Astro-Pete/fpv-snowcatcher/releases/latest) on GitHub and download **FPV_Snowcatcher-…-linux-x64.tar.gz** for a 64-bit PC, or **FPV_Snowcatcher-…-linux-arm64.tar.gz** for a Raspberry Pi 5.
+2. Unpack it somewhere to keep it, for example your home folder: right-click it in the file manager and choose **Extract**, or in a terminal:
+
+```
+tar xzf FPV_Snowcatcher-*-linux-*.tar.gz
+```
+
+The folder holds the program `fpv-snowcatcher`, the adapter's Realtek firmware with Realtek's licence, `setup-linux.sh`, a `README.txt` and this guide.
+
+### 5.5 Setting Linux Up (Once)
+
+Linux lets only the system administrator use USB devices directly, and it has its own Wi-Fi drivers for these adapters, which take them as soon as they are plugged in. `setup-linux.sh` sorts out both, once.
+
+1. Open a terminal in the `FPV_Snowcatcher` folder: right-click inside it in the file manager and choose **Open in Terminal**.
+2. Run:
+
+```
+./setup-linux.sh
+```
+
+3. It lists what it will change and asks first. Type `y`. It then asks for your password, for the system parts.
+
+It does three things:
+
+- **Lets you use the adapters without administrator rights:** a rule for Linux's device manager, `/etc/udev/rules.d/70-fpv-snowcatcher.rules`. It covers the adapters in section 2.1, any RTL8812BU adapter plugged in when it runs, and any you add with `--id`.
+- **Keeps Linux's own RTL8812BU Wi-Fi drivers off them** (`rtw88_8822bu`, and the older `88x2bu`): `/etc/modprobe.d/fpv-snowcatcher.conf`. Other Wi-Fi cards are not affected, but an RTL8812BU adapter cannot be used for Wi-Fi on this computer until you undo it.
+- **Adds FPV_Snowcatcher to the applications menu.**
+
+Then unplug the adapter, wait 10 seconds and plug it into a USB 3 port. Start FPV_Snowcatcher from the applications menu, or with `./fpv-snowcatcher` in the terminal.
+
+Other options:
+
+| Command | What it does |
+|---|---|
+| `./setup-linux.sh --check` | Shows what is set up, and whether each adapter plugged in can be used |
+| `./setup-linux.sh --id 2357:0138` | Also allows an adapter with this USB ID (section 6.4 shows how to find it) |
+| `./setup-linux.sh --remove` | **Undoes all of it:** removes the rule, lets the Wi-Fi drivers use the adapters again and removes the menu entry. Unplug the adapter and plug it back in, or restart, and it works as a Wi-Fi adapter again |
+
+Everything it does also goes into `setup-linux.log` in the same folder. If you move the folder, run `./setup-linux.sh` again so the menu entry finds it.
+
+### 5.6 The Raspberry Pi 5
+
+The Pi 5 runs every part of the app, including recording and screenshots, but its processor is **only just fast enough**: expect a picture that stutters now and then. Treat it as experimental. To give it the best chance:
+
+- Set **Antennas** to one antenna in the settings (section 7.5). Two antennas need about twice the work and are too much for the Pi.
+- Turn off **noise reduction** and **adaptive comb** if the picture still breaks up.
+- Use the official 27 W power supply. With a smaller one the Pi limits all its USB ports together to 600 mA, too little for the adapter.
+- Use the blue USB 3 ports, and a cooler (the Active Cooler or a cooling case): a hot Pi slows itself down.
+- Turn screen blanking off in **Raspberry Pi Configuration > Display**. The app keeps most Linux desktops awake while there is a picture, but not Raspberry Pi OS's.
+
+`./fpv-snowcatcher bench` measures how fast the decoder runs (section 4.6). A Pi 5 reaches about 1.3 times real time with one antenna, where a laptop or mini PC typically reaches 2 or more. A Raspberry Pi 4 is too slow.
+
+### 5.7 Building It on Linux
+
+Install Rust from [rustup.rs](https://rustup.rs), and a compiler and the build tools (on Ubuntu, Debian and Raspberry Pi OS: `sudo apt install build-essential pkg-config nasm curl git`). Then:
+
+```
+git clone https://github.com/Astro-Pete/fpv-snowcatcher
+cd fpv-snowcatcher
+scripts/build-linux.sh
+```
+
+The program and its files go into `dist/FPV_Snowcatcher`, as in the download; run `./setup-linux.sh` there once (section 5.5).
 
 ---
 
@@ -567,7 +634,7 @@ The app is drawn with Direct3D 11 on Windows, which disturbs the USB stream leas
 
 ## 13. Command-Line Tools
 
-The program has a few extra commands for checking and testing. Run them in Terminal (Mac, as `/Applications/FPV_Snowcatcher.app/Contents/MacOS/fpv-snowcatcher` followed by the command) or in a command prompt in the app's folder (Windows, `fpv-snowcatcher.exe` followed by the command).
+The program has a few extra commands for checking and testing. Run them in Terminal (Mac, as `/Applications/FPV_Snowcatcher.app/Contents/MacOS/fpv-snowcatcher` followed by the command), in a command prompt in the app's folder (Windows, `fpv-snowcatcher.exe` followed by the command) or in a terminal in the app's folder (Linux, `./fpv-snowcatcher` followed by the command).
 
 | Command | What it does |
 |---|---|
@@ -588,12 +655,12 @@ The Windows folder also has double-click versions of some tests: `bench-windows.
 
 ### 14.1 Where Things Are Kept
 
-| | Mac | Windows |
-|---|---|---|
-| Settings (folder, quality, channel, picture, decoding, gain, auto-record, pre-record, added adapter IDs) | `~/Library/Application Support/FPV_Snowcatcher/settings.json` | `%APPDATA%\FPV_Snowcatcher\config\settings.json` |
-| Log file | `~/Library/Application Support/FPV_Snowcatcher/fpv-snowcatcher.log` | `fpv-snowcatcher.log` next to the exe |
-| Driver logs | | `fix-windows-driver.log` and `undo-windows-driver.log` next to the exe |
-| Recordings | Movies/FPV DVR, or the folder you chose | Videos\FPV DVR, or the folder you chose |
+| | Mac | Windows | Linux |
+|---|---|---|---|
+| Settings (folder, quality, channel, picture, decoding, gain, auto-record, pre-record, added adapter IDs) | `~/Library/Application Support/FPV_Snowcatcher/settings.json` | `%APPDATA%\FPV_Snowcatcher\config\settings.json` | `~/.config/fpv_snowcatcher/settings.json` |
+| Log file | `~/Library/Application Support/FPV_Snowcatcher/fpv-snowcatcher.log` | `fpv-snowcatcher.log` next to the exe | `fpv-snowcatcher.log` next to the program |
+| Driver logs | | `fix-windows-driver.log` and `undo-windows-driver.log` next to the exe | `setup-linux.log` next to the program |
+| Recordings | Movies/FPV DVR, or the folder you chose | Videos\FPV DVR, or the folder you chose | Videos/FPV DVR, or the folder you chose |
 
 The log starts afresh each time the app runs, so copy it before starting the app again if you want to keep it. It records the USB link, the signal, every stream fault and what the app did about it.
 
@@ -617,6 +684,9 @@ The log starts afresh each time the app runs, so copy it before starting the app
 | Auto tune finds nothing | Bring the drone closer, or use Scan (S) and click the channel |
 | The app does not open on Windows | Read the message box, or the log next to the app; run the speed test (section 4.6) to check the processor |
 | Recording stopped by itself | The disk filled up or was unplugged: the app says which. Choose another folder |
+| Linux: "Linux does not let this app use the adapter yet" | Close the app, run `./setup-linux.sh` in its folder (section 5.5), then unplug the adapter and plug it back in |
+| Linux: the window freezes every few seconds, or its menus draw broken | The app uses OpenGL on Linux, which avoids this. If you set `FPV_RENDERER=wgpu`, remove it. With an NVIDIA card, its own driver (Ubuntu's **Additional Drivers**) works better than the open one a live USB uses |
+| Raspberry Pi 5: the picture stutters or breaks up | The processor is only just fast enough: section 5.6 |
 
 ### 14.3 The Adapter Stays on USB 2, or Disappears
 
@@ -687,7 +757,12 @@ FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects a
 
 ## 16. Change History
 
-### 16.1 Version 0.3
+### 16.1 Version 0.4
+
+- **Linux:** downloads for 64-bit PCs and for the Raspberry Pi 5 (experimental: only just fast enough), tested on Ubuntu 26.04 and Raspberry Pi OS. `setup-linux.sh` sets Linux up once, and `--remove` undoes it (sections 5.4 to 5.7).
+- The window opens with graphics drivers that offer less than usual.
+
+### 16.2 Version 0.3
 
 - 0.3.1: the app switches the adapter to USB 3 each time it is plugged in, not only once per run, and tries once more if that fails. Section 14.3 covers an adapter that stays on USB 2.
 - Any RTL8812BU adapter is found by its chip, whatever its USB ID.
@@ -696,7 +771,7 @@ FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects a
 - On Windows, `fix-windows-driver.cmd` now sets up the WinUSB driver by itself, so that it stays: Zadig is no longer needed. `undo-windows-driver.cmd` puts Windows back to how it was.
 - The window stays dark when the computer uses its light appearance, and the settings scroll in a small window.
 
-### 16.2 Version 0.2
+### 16.3 Version 0.2
 
 - Picture adjustments (brightness, contrast, saturation) and black and white (C), applied to the window, recordings and screenshots alike.
 - Screenshots as PNG or JPG (P).
@@ -710,7 +785,7 @@ FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects a
 - Still weave: full detail from top to bottom on OSD text and anything else holding still.
 - The display and the computer stay awake while there is a picture.
 
-### 16.3 Version 0.1
+### 16.4 Version 0.1
 
 - First release: live view with line-by-line display, PAL and NTSC, colour.
 - DVR recording to H.264 MP4 at three qualities, to any folder or drive.

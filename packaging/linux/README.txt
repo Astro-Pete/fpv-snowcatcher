@@ -38,8 +38,12 @@ If the app says it may not use the adapter: run ./setup-linux.sh (step 2), then 
 adapter and plug it back in. If it says the adapter is on USB 2: close the app, unplug the adapter
 for 10 seconds and plug it into another USB 3 port, with no hub or extension lead.
 
-Raspberry Pi 5
---------------
+Raspberry Pi 5 (experimental)
+------------------------------
+Every part of the app works, but the Pi 5 is only just fast enough: expect a picture that
+stutters now and then.
+- In the settings, set Antennas to one antenna: two need about twice the work. If it still
+  breaks up, also turn off noise reduction and adaptive comb.
 - Use the official 27 W (5.1 V, 5 A) power supply. With a smaller one the Pi limits all its USB
   ports together to 600 mA, which is too little for the adapter.
 - Use the blue USB 3 ports, and a cooler (the Active Cooler or a cooling case): decoding the

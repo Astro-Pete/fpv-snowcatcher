@@ -1,4 +1,4 @@
-Analog 5.8 GHz FPV drone video on a Mac or Windows PC, from an RTL8812BU USB Wi-Fi adapter: live, full screen and low latency, with a built-in DVR.
+Analog 5.8 GHz FPV drone video on a Mac, Windows PC or Linux computer, from an RTL8812BU USB Wi-Fi adapter: live, full screen and low latency, with a built-in DVR.
 
 ### Windows download
 
@@ -17,6 +17,21 @@ Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core
 1. Unzip it and drag **FPV_Snowcatcher.app** into Applications.
 2. Open it once. The app isn't notarized by Apple (it's free software without an Apple developer account), so macOS blocks it the first time: click **Done**, then go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. Only needed once.
 3. Plug the adapter into a USB 3 or USB-C port and power the drone. If macOS asks to allow the accessory to connect, click **Allow**.
+
+### Linux downloads
+
+**FPV_Snowcatcher-…-linux-x64.tar.gz** for 64-bit PCs (AVX2, as for Windows), and **FPV_Snowcatcher-…-linux-arm64.tar.gz** for the Raspberry Pi 5. They run on Ubuntu 22.04 or newer, Debian 12 or newer and Raspberry Pi OS (64-bit); tested on Ubuntu 26.04 and Raspberry Pi OS.
+
+1. Unpack it: `tar xzf FPV_Snowcatcher-*-linux-*.tar.gz`, or right-click it and choose Extract.
+2. Once, in a terminal in the `FPV_Snowcatcher` folder: `./setup-linux.sh`. It shows what it will change and asks first: it lets you use the adapters without root, keeps Linux's own RTL8812BU Wi-Fi drivers off them (other Wi-Fi cards are not affected) and adds a menu entry. `./setup-linux.sh --remove` undoes all of it.
+3. Plug the adapter into a **USB 3** port and start **FPV_Snowcatcher** from the applications menu, or `./fpv-snowcatcher`.
+
+### New in 0.4.0
+
+- **Linux:** ready-made downloads for 64-bit PCs and for the Raspberry Pi 5, with `setup-linux.sh` and its undo. Every feature works, including recording and screenshots.
+- **Raspberry Pi 5 is experimental:** it runs, but its processor is only just fast enough, so the picture stutters now and then. Use one antenna (Settings > Antennas), the official 27 W power supply and a cooler. User guide section 5.6.
+- The window opens on graphics drivers that offer less than usual (the Raspberry Pi 5's).
+- Nothing else changes on Mac and Windows.
 
 ### New in 0.3.1
 

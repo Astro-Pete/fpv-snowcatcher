@@ -5,7 +5,7 @@
 <h1 align="center">FPV_Snowcatcher</h1>
 
 <p align="center">
-  <b>Analog 5.8 GHz FPV drone video on a Mac or Windows PC, from a cheap USB Wi-Fi adapter.</b><br>
+  <b>Analog 5.8 GHz FPV drone video on a Mac, Windows PC or Linux computer, from a cheap USB Wi-Fi adapter.</b><br>
   Live, full screen and low latency, with a built-in DVR. No FPV receiver module needed.
 </p>
 
@@ -21,8 +21,8 @@ you fly with goggles.
 It is a Rust port of [fpvDROID](https://github.com/Auburn/fpvDROID), which does the same on an Android phone, and of
 the projects it builds on (see [Credits](#credits)).
 
-📖 **[User Guide (PDF)](docs/user-guide/FPV_Snowcatcher%20V0.3%20User%20Guide.pdf)**: installing, the
-WinUSB driver, USB 3, every feature and troubleshooting.
+📖 **[User Guide (PDF)](docs/user-guide/FPV_Snowcatcher%20V0.4%20User%20Guide.pdf)**: installing, the
+WinUSB driver, Linux, USB 3, every feature and troubleshooting.
 
 ## Features
 
@@ -51,7 +51,8 @@ WinUSB driver, USB 3, every feature and troubleshooting.
 - **Fast channel changes**: about 0.15 s to a locked picture.
 - **Recovery**: rides out USB pauses, restarts a faulty stream within a second, and retunes the adapter if the
   signal vanishes.
-- **Mac and Windows**: a double-click Mac app, and a Windows build drawn with Direct3D 11.
+- **Mac, Windows and Linux**: a double-click Mac app, a Windows build drawn with Direct3D 11, and Linux builds for
+  64-bit PCs and (experimental) the Raspberry Pi 5.
 
 | Recording | Full screen |
 |---|---|
@@ -69,7 +70,7 @@ WinUSB driver, USB 3, every feature and troubleshooting.
 
   | Adapter | USB ID | |
   |---|---|---|
-  | TP-Link Archer T3U Plus | 2357:0138 | tested with this app on Mac and Windows |
+  | TP-Link Archer T3U Plus | 2357:0138 | tested with this app on Mac, Windows and Linux |
   | TP-Link Archer T5U Plus | 2357:0116 | tested with this app on Mac and Windows |
   | TP-Link Archer T4U v3 | 2357:0115 | used by the upstream projects |
   | TP-Link Archer T3U | 2357:012d | used by the upstream projects |
@@ -83,8 +84,8 @@ WinUSB driver, USB 3, every feature and troubleshooting.
 
   **RTL8812AU, RTL8812CU and RTL8812EU adapters do not work** (different chips).
 - **A USB 3 port.** The adapter starts in USB 2 mode when plugged in; the app switches it to USB 3.
-- **A Mac** (Apple silicon tested) **or a Windows 10/11 PC** with an AVX2 processor (any Ryzen, Intel Core from 2013
-  on, Intel N100).
+- **A Mac** (Apple silicon tested), **a Windows 10/11 PC or a 64-bit Linux PC** with an AVX2 processor (any Ryzen,
+  Intel Core from 2013 on, Intel N100). A **Raspberry Pi 5** runs it too, but only just keeps up (experimental).
 - **An analog 5.8 GHz video transmitter** on the drone. Digital systems (DJI, Walksnail, HDZero) are not supported.
 
 Want to check your adapter first? The [kepyur web app](https://gilankpam.github.io/kepyur/) (Chrome or Edge) or
@@ -113,7 +114,22 @@ Want to check your adapter first? The [kepyur web app](https://gilankpam.github.
    **Done**, then **System Settings > Privacy & Security > Open Anyway**. Only needed once.
 3. Plug the adapter into a USB 3 or USB-C port and power the drone. No driver is needed.
 
-Both downloads include the adapter's Realtek firmware, redistributed unmodified under Realtek's licence (included with it;
+### Linux: ready-made download
+
+1. Download **FPV_Snowcatcher-…-linux-x64.tar.gz** (64-bit PC) or **…-linux-arm64.tar.gz** (Raspberry Pi 5) from
+   the [latest release](https://github.com/Astro-Pete/fpv-snowcatcher/releases/latest) and unpack it
+   (`tar xzf FPV_Snowcatcher-*-linux-*.tar.gz`). Built on Ubuntu 22.04: runs on Ubuntu 22.04 or newer, Debian 12
+   or newer and Raspberry Pi OS (64-bit). Tested on Ubuntu 26.04 and Raspberry Pi OS.
+2. Once, in a terminal in that folder: `./setup-linux.sh`. It shows what it will do and asks first: a udev rule
+   so you can use the adapters without root, Linux's own RTL8812BU Wi-Fi drivers (`rtw88_8822bu`, `88x2bu`) kept
+   off them (other Wi-Fi cards are not affected), and a menu entry. `./setup-linux.sh --remove` undoes all of it.
+3. Plug the adapter into a **USB 3** port and start **FPV_Snowcatcher** from the applications menu, or
+   `./fpv-snowcatcher`.
+
+On a Raspberry Pi 5, use one antenna (Settings > Antennas), the official 27 W power supply and a cooler: the Pi
+is only just fast enough (user guide section 5.6).
+
+All the downloads include the adapter's Realtek firmware, redistributed unmodified under Realtek's licence (included with it;
 it is not covered by the GPL), a README and the user guide.
 
 ### Building from source
@@ -143,6 +159,17 @@ scripts/build-macos-app.sh --install    # builds FPV_Snowcatcher.app into /Appli
 
 [README-WINDOWS.txt](README-WINDOWS.txt) has the details and the Windows test tools.
 
+#### Linux
+
+Needs [Rust](https://rustup.rs) and the build tools (Ubuntu, Debian, Raspberry Pi OS:
+`sudo apt install build-essential pkg-config nasm curl git`).
+
+```sh
+git clone https://github.com/Astro-Pete/fpv-snowcatcher
+cd fpv-snowcatcher
+scripts/build-linux.sh                  # into dist/FPV_Snowcatcher; then ./setup-linux.sh there, once
+```
+
 ### If the adapter isn't found
 
 Close anything else using it (PlayRX, a kepyur browser tab), **unplug it for five seconds and plug it into a USB 3
@@ -167,8 +194,8 @@ port** (blue or marked SS; on a desktop, a rear port; no hub or extension lead),
 | ← → | Band |
 | Q | Quit |
 
-Recordings go to **Movies/FPV DVR** (Mac) or **Videos\FPV DVR** (Windows) unless you choose another folder. The
-[User Guide](docs/user-guide/FPV_Snowcatcher%20V0.3%20User%20Guide.pdf) covers everything else.
+Recordings go to **Movies/FPV DVR** (Mac) or **Videos/FPV DVR** (Windows, Linux) unless you choose another folder. The
+[User Guide](docs/user-guide/FPV_Snowcatcher%20V0.4%20User%20Guide.pdf) covers everything else.
 
 > Fly safely: follow your local rules for flying by video. In the UK, FPV flying generally needs a competent
 > observer next to you.
