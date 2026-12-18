@@ -229,6 +229,9 @@ fn run_eframe(viewport: egui::ViewportBuilder, init: Init) -> Result<()> {
         unsafe { std::env::set_var("WGPU_BACKEND", api) };
     }
     let mut wgpu = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(new) = &mut wgpu.wgpu_setup {
+        new.device_descriptor = std::sync::Arc::new(device_descriptor);
+    }
     wgpu.surface = eframe::egui_wgpu::SurfaceConfig {
         present_mode: if init.vsync {
             eframe::wgpu::PresentMode::AutoVsync
@@ -259,6 +262,40 @@ fn run_eframe(viewport: egui::ViewportBuilder, init: Init) -> Result<()> {
         Box::new(move |cc| Ok(Box::new(make_app(cc.egui_ctx.clone(), init)))),
     )
     .map_err(|e| anyhow::anyhow!("window: {e}"))
+}
+
+/// egui-wgpu's device request, but within what the driver has: wgpu's usual limits are more than some drivers give
+/// (the Raspberry Pi 5's V3DV Vulkan: 4 colour attachments, not 8), and asking for more fails the window.
+fn device_descriptor(adapter: &eframe::wgpu::Adapter) -> eframe::wgpu::DeviceDescriptor<'static> {
+    use eframe::wgpu::{Backend, Limits};
+    let has = adapter.limits();
+    let base = if adapter.get_info().backend == Backend::Gl {
+        Limits::downlevel_webgl2_defaults()
+    } else {
+        Limits::default()
+    };
+    // a depth buffer as large as the window: up to 8192 for 4K+ displays (as egui-wgpu)
+    let want = Limits {
+        max_texture_dimension_2d: 8192,
+        ..base
+    };
+    let required_limits = if want.check_limits(&has) {
+        want
+    } else {
+        log::info!(
+            "graphics: {} gives less than wgpu's usual limits; using what it has",
+            adapter.get_info().name
+        );
+        Limits {
+            max_texture_dimension_2d: has.max_texture_dimension_2d.min(8192),
+            ..has
+        }
+    };
+    eframe::wgpu::DeviceDescriptor {
+        label: Some("egui wgpu device"),
+        required_limits,
+        ..Default::default()
+    }
 }
 
 /// Starts the radio and builds the app; `ctx` is asked to repaint as picture rows come.
