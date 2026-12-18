@@ -183,6 +183,10 @@ Close anything else using it (PlayRX, a kepyur browser tab), **unplug it for fiv
 port** (blue or marked SS; on a desktop, a rear port; no hub or extension lead), then start the app again.
 `fpv-snowcatcher probe` lists the USB Wi-Fi adapters plugged in, their USB link and whether each can be used.
 
+If the adapter keeps dropping out or the picture glitches, mostly on older PCs, the port may not give it enough
+power: try a **powered** USB 3 hub (one with its own power supply). It helped a little on one of our older test
+PCs, especially with the T5U Plus. An unpowered hub doesn't help, as it shares the one port's power.
+
 ## Using it
 
 | Key | Action |

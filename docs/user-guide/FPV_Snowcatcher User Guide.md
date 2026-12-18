@@ -2,8 +2,9 @@
 File: FPV_Snowcatcher User Guide.md
 Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_user_guide_pdf.py builds it)
 Created: 2026-12-11 15:20 (UTC)
-Last modified: 2026-12-18 15:24 (UTC)
+Last modified: 2026-12-18 23:09 (UTC)
 Change log:
+  2026-12-18 23:09 - Section 14.2: a powered USB 3 hub for an adapter that drops out
   2026-12-18 15:29 - Linux test results: an older Intel PC on a live Ubuntu USB, the Raspberry Pi 5, other ARM boards (5.6, 16.1)
   2026-12-18 15:24 - Version 0.4: Linux PCs and the Raspberry Pi 5 (sections 2.2, 5.4 to 5.7, 13, 14.1, 14.2)
   2026-12-12 14:25 - Section 14.3: the adapter stays on USB 2 or disappears; section 6 brought up to date
@@ -675,6 +676,7 @@ The log starts afresh each time the app runs, so copy it before starting the app
 | An adapter isn't recognised, or you have two | Settings > Find adapters (section 6.4) |
 | Adapter on USB 2, or gone after the switch to USB 3 | Unplug it for 10 seconds, then plug it into a USB 3 port, no hub or extension lead (section 6.2). Still no: section 14.3 |
 | It worked in this port before, and now it doesn't | Section 14.3 |
+| The adapter keeps dropping out, or the picture glitches, mostly on an older PC | The port may not give the adapter enough power. Try another USB 3 port, then a **powered** USB 3 hub (one with its own power supply): it helped a little on one of our older test PCs, especially with the T5U Plus. An unpowered hub shares the one port's power, so it doesn't help. One antenna (section 7.5) also gives the PC less to do |
 | The adapter comes up on USB 2 straight after `fix-windows-driver.cmd` | Unplug it for 10 seconds, then plug it in again (section 14.3). Zadig won't help: it installs the same Windows driver |
 | "Windows is using its Wi-Fi driver for the adapter" | Close the app and double-click `fix-windows-driver.cmd` (section 4.3) |
 | "The adapter switched to USB 3, and Windows gave it the Wi-Fi driver again" | The same: leave the adapter plugged in, close the app and double-click `fix-windows-driver.cmd` (section 4.3) |
