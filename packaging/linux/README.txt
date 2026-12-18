@@ -40,8 +40,9 @@ for 10 seconds and plug it into another USB 3 port, with no hub or extension lea
 
 Raspberry Pi 5 (experimental)
 ------------------------------
-Every part of the app works, but the Pi 5 is only just fast enough: expect a picture that
-stutters now and then.
+Tested on a Pi 5 (8 GB, Raspberry Pi OS): every part of the app works, and the picture is just
+about usable with one antenna, but the Pi 5 is only just fast enough: expect it to stutter now
+and then. Other 64-bit ARM boards with faster processor cores should work fine (not tested yet).
 - In the settings, set Antennas to one antenna: two need about twice the work. If it still
   breaks up, also turn off noise reduction and adaptive comb.
 - Use the official 27 W (5.1 V, 5 A) power supply. With a smaller one the Pi limits all its USB

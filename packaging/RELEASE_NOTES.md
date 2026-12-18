@@ -20,7 +20,7 @@ Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core
 
 ### Linux downloads
 
-**FPV_Snowcatcher-…-linux-x64.tar.gz** for 64-bit PCs (AVX2, as for Windows), and **FPV_Snowcatcher-…-linux-arm64.tar.gz** for the Raspberry Pi 5. They run on Ubuntu 22.04 or newer, Debian 12 or newer and Raspberry Pi OS (64-bit); tested on Ubuntu 26.04 and Raspberry Pi OS.
+**FPV_Snowcatcher-…-linux-x64.tar.gz** for 64-bit PCs (AVX2, as for Windows), and **FPV_Snowcatcher-…-linux-arm64.tar.gz** for the Raspberry Pi 5. They run on Ubuntu 22.04 or newer, Debian 12 or newer and Raspberry Pi OS (64-bit).
 
 1. Unpack it: `tar xzf FPV_Snowcatcher-*-linux-*.tar.gz`, or right-click it and choose Extract.
 2. Once, in a terminal in the `FPV_Snowcatcher` folder: `./setup-linux.sh`. It shows what it will change and asks first: it lets you use the adapters without root, keeps Linux's own RTL8812BU Wi-Fi drivers off them (other Wi-Fi cards are not affected) and adds a menu entry. `./setup-linux.sh --remove` undoes all of it.
@@ -29,7 +29,9 @@ Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core
 ### New in 0.4.0
 
 - **Linux:** ready-made downloads for 64-bit PCs and for the Raspberry Pi 5, with `setup-linux.sh` and its undo. Every feature works, including recording and screenshots.
-- **Raspberry Pi 5 is experimental:** it runs, but its processor is only just fast enough, so the picture stutters now and then. Use one antenna (Settings > Antennas), the official 27 W power supply and a cooler. User guide section 5.6.
+- **Tested on an older Intel Core i7 PC running Ubuntu 26.04 from a live USB stick:** everything worked, including recording and screenshots.
+- **Tested on a Raspberry Pi 5 (8 GB, Raspberry Pi OS):** every feature works, and the picture is just about usable with one antenna, but the processor is only just fast enough, so it stutters now and then. Use one antenna (Settings > Antennas), the official 27 W power supply and a cooler. User guide section 5.6.
+- **Other 64-bit ARM single-board computers** with faster processor cores than the Pi 5's should work fine with the arm64 download (not tested yet).
 - The window opens on graphics drivers that offer less than usual (the Raspberry Pi 5's).
 - Nothing else changes on Mac and Windows.
 

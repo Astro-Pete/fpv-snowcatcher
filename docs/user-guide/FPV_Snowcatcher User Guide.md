@@ -4,6 +4,7 @@ Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_u
 Created: 2026-12-11 15:20 (UTC)
 Last modified: 2026-12-18 15:24 (UTC)
 Change log:
+  2026-12-18 15:29 - Linux test results: an older Intel PC on a live Ubuntu USB, the Raspberry Pi 5, other ARM boards (5.6, 16.1)
   2026-12-18 15:24 - Version 0.4: Linux PCs and the Raspberry Pi 5 (sections 2.2, 5.4 to 5.7, 13, 14.1, 14.2)
   2026-12-12 14:25 - Section 14.3: the adapter stays on USB 2 or disappears; section 6 brought up to date
   2026-12-12 14:02 - Version 0.3.1: the app switches the adapter to USB 3 after every replug
@@ -280,7 +281,7 @@ Everything it does also goes into `setup-linux.log` in the same folder. If you m
 
 ### 5.6 The Raspberry Pi 5
 
-The Pi 5 runs every part of the app, including recording and screenshots, but its processor is **only just fast enough**: expect a picture that stutters now and then. Treat it as experimental. To give it the best chance:
+The Pi 5 (tested: 8 GB, Raspberry Pi OS) runs every part of the app, including recording and screenshots, but its processor is **only just fast enough**: with one antenna the picture is just about usable, and stutters now and then. Treat it as experimental. To give it the best chance:
 
 - Set **Antennas** to one antenna in the settings (section 7.5). Two antennas need about twice the work and are too much for the Pi.
 - Turn off **noise reduction** and **adaptive comb** if the picture still breaks up.
@@ -289,6 +290,8 @@ The Pi 5 runs every part of the app, including recording and screenshots, but it
 - Turn screen blanking off in **Raspberry Pi Configuration > Display**. The app keeps most Linux desktops awake while there is a picture, but not Raspberry Pi OS's.
 
 `./fpv-snowcatcher bench` measures how fast the decoder runs (section 4.6). A Pi 5 reaches about 1.3 times real time with one antenna, where a laptop or mini PC typically reaches 2 or more. A Raspberry Pi 4 is too slow.
+
+**Other 64-bit ARM single-board computers** with faster processor cores than the Pi 5's should work fine, with the same arm64 download (not tested yet). Each decoding stage runs on one core, so faster cores matter more than more of them: run the speed test, and look for 1.3x or more.
 
 ### 5.7 Building It on Linux
 
@@ -759,7 +762,7 @@ FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects a
 
 ### 16.1 Version 0.4
 
-- **Linux:** downloads for 64-bit PCs and for the Raspberry Pi 5 (experimental: only just fast enough), tested on Ubuntu 26.04 and Raspberry Pi OS. `setup-linux.sh` sets Linux up once, and `--remove` undoes it (sections 5.4 to 5.7).
+- **Linux:** downloads for 64-bit PCs and for 64-bit ARM. Tested on an older Intel Core i7 PC running Ubuntu 26.04 from a live USB stick (everything worked) and on a Raspberry Pi 5 (every feature works; the picture is just about usable with one antenna). ARM boards with faster cores should work fine. `setup-linux.sh` sets Linux up once, and `--remove` undoes it (sections 5.4 to 5.7).
 - The window opens with graphics drivers that offer less than usual.
 
 ### 16.2 Version 0.3

@@ -119,15 +119,22 @@ Want to check your adapter first? The [kepyur web app](https://gilankpam.github.
 1. Download **FPV_Snowcatcher-…-linux-x64.tar.gz** (64-bit PC) or **…-linux-arm64.tar.gz** (Raspberry Pi 5) from
    the [latest release](https://github.com/Astro-Pete/fpv-snowcatcher/releases/latest) and unpack it
    (`tar xzf FPV_Snowcatcher-*-linux-*.tar.gz`). Built on Ubuntu 22.04: runs on Ubuntu 22.04 or newer, Debian 12
-   or newer and Raspberry Pi OS (64-bit). Tested on Ubuntu 26.04 and Raspberry Pi OS.
+   or newer and Raspberry Pi OS (64-bit).
 2. Once, in a terminal in that folder: `./setup-linux.sh`. It shows what it will do and asks first: a udev rule
    so you can use the adapters without root, Linux's own RTL8812BU Wi-Fi drivers (`rtw88_8822bu`, `88x2bu`) kept
    off them (other Wi-Fi cards are not affected), and a menu entry. `./setup-linux.sh --remove` undoes all of it.
 3. Plug the adapter into a **USB 3** port and start **FPV_Snowcatcher** from the applications menu, or
    `./fpv-snowcatcher`.
 
-On a Raspberry Pi 5, use one antenna (Settings > Antennas), the official 27 W power supply and a cooler: the Pi
-is only just fast enough (user guide section 5.6).
+**Tested on Linux:**
+
+- **An older Intel Core i7 PC running Ubuntu 26.04 from a live USB stick:** everything worked, including recording
+  and screenshots.
+- **A Raspberry Pi 5 (8 GB, Raspberry Pi OS):** every feature works, and the picture is just about usable with one
+  antenna, but the Pi's processor is only just fast enough, so it stutters now and then. Use one antenna
+  (Settings > Antennas), the official 27 W power supply and a cooler (user guide section 5.6).
+- **Other 64-bit ARM single-board computers** with faster processor cores than the Pi 5's should work fine (not
+  tested yet). Each decoding stage runs on one core, so faster cores matter more than more cores.
 
 All the downloads include the adapter's Realtek firmware, redistributed unmodified under Realtek's licence (included with it;
 it is not covered by the GPL), a README and the user guide.
