@@ -240,8 +240,14 @@ fn run_eframe(viewport: egui::ViewportBuilder, init: Init) -> Result<()> {
         },
         desired_maximum_frame_latency: Some(1),
     };
-    // FPV_RENDERER=glow: OpenGL instead of wgpu (a comparison on Windows' graphics drivers)
-    let glow = std::env::var("FPV_RENDERER").is_ok_and(|v| v.eq_ignore_ascii_case("glow"));
+    // FPV_RENDERER=glow / wgpu: OpenGL or wgpu, whatever the default. The default is wgpu, except on 64-bit ARM
+    // Linux (Raspberry Pi 5): its Vulkan driver draws the window with broken menus, its OpenGL cleanly.
+    let glow = match std::env::var("FPV_RENDERER") {
+        Ok(v) if v.eq_ignore_ascii_case("glow") => true,
+        Ok(v) if v.eq_ignore_ascii_case("wgpu") => false,
+        _ => cfg!(all(target_os = "linux", target_arch = "aarch64")),
+    };
+    log::info!("graphics: {}", if glow { "OpenGL (glow)" } else { "wgpu" });
     let native = eframe::NativeOptions {
         viewport,
         renderer: if glow {
