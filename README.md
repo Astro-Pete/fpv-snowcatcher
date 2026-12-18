@@ -75,6 +75,12 @@ WinUSB driver, USB 3, every feature and troubleshooting.
   | TP-Link Archer T3U | 2357:012d | used by the upstream projects |
   | Other RTL8812BU adapters | 0bda:b812 | Realtek's own ID |
 
+  <p align="center">
+    <img src="docs/user-guide/assets/adapters.jpg" width="320"
+         alt="The two tested adapters: TP-Link Archer T5U Plus with two aerials, and Archer T3U Plus with one long aerial">
+    <br><sub>The two tested adapters: <b>Archer T5U Plus</b> (left) and <b>Archer T3U Plus</b> (right)</sub>
+  </p>
+
   **RTL8812AU, RTL8812CU and RTL8812EU adapters do not work** (different chips).
 - **A USB 3 port.** The adapter starts in USB 2 mode when plugged in; the app switches it to USB 3.
 - **A Mac** (Apple silicon tested) **or a Windows 10/11 PC** with an AVX2 processor (any Ryzen, Intel Core from 2013
