@@ -31,7 +31,8 @@ pub enum Verdict {
     OtherChip(u8),
     /// No answer to Realtek's request: another maker's chip.
     NotRealtek,
-    /// Windows: it has another driver than WinUSB (the driver's name), so it cannot be asked.
+    /// Windows: it has another driver than WinUSB (the driver's name); Linux: the app may not open it. Either
+    /// way it cannot be asked.
     OtherDriver(String),
     /// Another program has it, or it could not be opened.
     Busy(String),
@@ -279,6 +280,8 @@ fn ask(d: &DeviceInfo) -> Verdict {
 fn open_failed(e: &str) -> Verdict {
     if e.contains("incompatible driver") {
         Verdict::OtherDriver("not WinUSB".into())
+    } else if crate::usb::no_access(e) {
+        Verdict::OtherDriver("no access".into())
     } else {
         Verdict::Busy(e.to_string())
     }
@@ -344,7 +347,7 @@ pub(crate) enum NoPick {
     Nothing,
     /// The user's own ID, but another chip.
     NotUsable(String, Verdict),
-    /// Windows: may be one, but has its Wi-Fi driver.
+    /// May be one, but cannot be asked (Windows: its Wi-Fi driver; Linux: no access).
     OtherDriver(String),
 }
 

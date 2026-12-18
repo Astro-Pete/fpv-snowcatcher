@@ -37,10 +37,16 @@ pub fn verdict_text(c: &Candidate) -> (String, bool) {
             false,
         ),
         Verdict::NotRealtek => ("cannot be used: not a Realtek Wi-Fi chip".into(), false),
-        Verdict::OtherDriver(_) => (
+        Verdict::OtherDriver(_) if cfg!(windows) => (
             "cannot check: Windows is using its Wi-Fi driver. If this is the adapter for this app, not the one this \
              PC gets its internet from, close the app and double-click \
              fix-windows-driver.cmd in its folder (user guide, section 4.3)"
+                .into(),
+            false,
+        ),
+        Verdict::OtherDriver(_) => (
+            "cannot check: this app may not use it yet. If this is the adapter for this app, close the app, open a \
+             terminal in its folder and run ./setup-linux.sh, then unplug the adapter and plug it back in"
                 .into(),
             false,
         ),

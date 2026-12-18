@@ -30,11 +30,12 @@ pub enum UsbError {
     /// The user's own ID, with another chip in it.
     #[error("{0} cannot be used: {1}")]
     NotUsable(String, String),
-    /// Windows: not a known adapter, and its Wi-Fi driver keeps it from being asked.
-    #[error(
-        "no RTL8812BU adapter found. {0} may be one, but Windows is using its Wi-Fi driver. If it is the adapter for this app (not the one this PC gets its internet from), give it the WinUSB driver: close this app and double-click fix-windows-driver.cmd in its folder (user guide, section 4.3)"
-    )]
+    /// Not a known adapter, and the system keeps it from being asked (Windows: its Wi-Fi driver; Linux: no access).
+    #[error("no RTL8812BU adapter found. {0} may be one, {how}", how = MAYBE_ONE)]
     MaybeWrongDriver(String),
+    /// Linux: the device file cannot be opened (no udev rule yet).
+    #[error("{}", LINUX_SETUP)]
+    NoAccess,
     #[error("adapter in use by another program ({0})")]
     Busy(String),
     #[error(
@@ -61,6 +62,19 @@ pub enum UsbError {
 }
 
 pub type Result<T> = std::result::Result<T, UsbError>;
+
+/// Linux: what to do when the app may not open an adapter.
+pub const LINUX_SETUP: &str = "Linux does not let this app use the adapter yet. Close the app, open a terminal in its folder and run ./setup-linux.sh, then unplug the adapter and plug it back in (README.txt in that folder)";
+
+#[cfg(windows)]
+const MAYBE_ONE: &str = "but Windows is using its Wi-Fi driver. If it is the adapter for this app (not the one this PC gets its internet from), give it the WinUSB driver: close this app and double-click fix-windows-driver.cmd in its folder (user guide, section 4.3)";
+#[cfg(not(windows))]
+const MAYBE_ONE: &str = "but this app may not use it yet. If it is the adapter for this app, close the app, open a terminal in its folder and run ./setup-linux.sh, then unplug the adapter and plug it back in (README.txt in that folder)";
+
+/// Linux: the error for a device file the user may not open.
+pub(crate) fn no_access(e: &str) -> bool {
+    cfg!(target_os = "linux") && (e.contains("Permission denied") || e.contains("os error 13"))
+}
 
 /// The outcome of asking the adapter to move from USB 2 to USB 3 (wifi-sdr `Usb3Switch`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +184,8 @@ fn busy<E: std::fmt::Display>(e: E) -> UsbError {
     let e = e.to_string();
     if e.contains("incompatible driver") {
         UsbError::WrongDriver
+    } else if no_access(&e) {
+        UsbError::NoAccess
     } else {
         UsbError::Busy(e)
     }

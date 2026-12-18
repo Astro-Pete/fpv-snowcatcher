@@ -194,6 +194,18 @@ pub fn beep() {
             windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONEXCLAMATION,
         );
     }
+    // Linux: the desktop's warning sound where libcanberra's player is installed (Ubuntu, most desktops);
+    // silently nothing where it is not
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("canberra-gtk-play")
+            .args(["--id=dialog-warning", "--description=FPV_Snowcatcher"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|mut c| std::thread::spawn(move || c.wait()));
+    }
 }
 
 /// Lays out a plot: frequency (MHz) across, dB up, with a grid. Returns the area inside the axes.

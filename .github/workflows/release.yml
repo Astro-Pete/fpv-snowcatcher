@@ -1,6 +1,9 @@
 # Builds the ready-made downloads:
 #   Windows: fpv-snowcatcher.exe with its firmware, licences and the user guide, zipped.
 #   macOS:   FPV_Snowcatcher.app (universal: Apple silicon + Intel), with a README and the user guide, zipped.
+#   Linux:   fpv-snowcatcher for 64-bit PCs and for 64-bit ARM (Raspberry Pi 5), with its firmware, setup script
+#            and README, as .tar.gz (keeps the programs runnable). Built on Ubuntu 22.04, so it runs on 22.04 and
+#            newer, Debian 12 and newer, and Raspberry Pi OS Bookworm and Trixie.
 # Pushing a tag such as v0.1.0 builds both and attaches them to that tag's GitHub release (made if missing).
 # Run by hand (Actions > Release downloads > Run workflow) it only builds them, as artifacts.
 name: Release downloads
@@ -115,9 +118,97 @@ jobs:
           name: macos
           path: out/*
 
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x64
+          - runner: ubuntu-22.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential pkg-config nasm curl
+
+      - name: Rust
+        run: rustup update stable --no-self-update && rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: linux-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+
+      - name: Tests and lints
+        run: |
+          set -euo pipefail
+          cargo test -q --workspace
+          cargo clippy -q --workspace --all-targets -- -D warnings
+
+      - name: Build
+        run: scripts/build-linux.sh
+
+      - name: Test setup-linux.sh (set up, check, set up again, undo)
+        run: |
+          set -euo pipefail
+          d=dist/FPV_Snowcatcher
+          bash -n $d/setup-linux.sh
+          $d/setup-linux.sh --yes --id 0bda:a812
+          test -f /etc/udev/rules.d/70-fpv-snowcatcher.rules
+          test -f /etc/modprobe.d/fpv-snowcatcher.conf
+          test -f ~/.local/share/applications/fpv-snowcatcher.desktop
+          grep -q 'idProduct}=="0138"' /etc/udev/rules.d/70-fpv-snowcatcher.rules
+          grep -q 'idProduct}=="a812"' /etc/udev/rules.d/70-fpv-snowcatcher.rules
+          grep -q '^blacklist rtw88_8822bu$' /etc/modprobe.d/fpv-snowcatcher.conf
+          cat /etc/udev/rules.d/70-fpv-snowcatcher.rules
+          udevadm verify /etc/udev/rules.d/70-fpv-snowcatcher.rules 2>/dev/null || echo "(udevadm verify not available here)"
+          # again: the extra ID is kept, nothing doubled
+          $d/setup-linux.sh --yes
+          grep -q 'idProduct}=="a812"' /etc/udev/rules.d/70-fpv-snowcatcher.rules
+          test "$(grep -c 'idProduct}=="0138"' /etc/udev/rules.d/70-fpv-snowcatcher.rules)" = 1
+          $d/setup-linux.sh --check
+          $d/setup-linux.sh --remove --yes
+          test ! -e /etc/udev/rules.d/70-fpv-snowcatcher.rules
+          test ! -e /etc/modprobe.d/fpv-snowcatcher.conf
+          test ! -e ~/.local/share/applications/fpv-snowcatcher.desktop
+          # nothing to undo is not an error
+          $d/setup-linux.sh --remove --yes
+          rm -f $d/setup-linux.log
+          echo "setup-linux.sh: all checks passed"
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          name="FPV_Snowcatcher-$ver-linux-${{ matrix.arch }}"
+          d=dist/FPV_Snowcatcher
+          file $d/fpv-snowcatcher
+          ldd $d/fpv-snowcatcher
+          objdump -T $d/fpv-snowcatcher | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+          $d/fpv-snowcatcher --version
+          $d/fpv-snowcatcher channels | head -5
+          rm -f $d/fpv-snowcatcher.log
+          mkdir -p out
+          tar -C dist -czf "out/$name.tar.gz" FPV_Snowcatcher
+          (cd out && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          tar -tvzf "out/$name.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: out/*
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
