@@ -2,8 +2,9 @@
 File: FPV_Snowcatcher User Guide.md
 Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_user_guide_pdf.py builds it)
 Created: 2026-12-11 15:20 (UTC)
-Last modified: 2026-12-18 23:09 (UTC)
+Last modified: 2026-12-19 15:22 (UTC)
 Change log:
+  2026-12-19 15:22 - Section 1: what the app is mainly for, and the measured latency
   2026-12-18 23:09 - Section 14.2: a powered USB 3 hub for an adapter that drops out
   2026-12-18 15:29 - Linux test results: an older Intel PC on a live Ubuntu USB, the Raspberry Pi 5, other ARM boards (5.6, 16.1)
   2026-12-18 15:24 - Version 0.4: Linux PCs and the Raspberry Pi 5 (sections 2.2, 5.4 to 5.7, 13, 14.1, 14.2)
@@ -47,6 +48,8 @@ Typical uses:
 - Flying indoors with the picture on a TV, from a mini PC or a Mac connected to it.
 - Flying outside with a laptop.
 - Letting friends watch while you fly with goggles, and recording the flight.
+
+**The app is mainly for cinematic flying and spectating, not freestyle or racing**, where every millisecond counts. Measured on a MacBook Pro (M4 Pro), it took about 60 ms from a real light changing to the first visible change on screen, including the drone's camera and the display. Other computers and screens will differ.
 
 FPV_Snowcatcher is open source (GPL-2.0-only). It is a Rust port of several open-source projects, chiefly **fpvDROID**, which does the same on an Android phone; see section 15 for all of them and their links.
 
