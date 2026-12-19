@@ -63,6 +63,15 @@ WinUSB driver, Linux, USB 3, every feature and troubleshooting.
   <i>Scan: all 48 channels in about 1.2 s. Wi-Fi networks on the same frequencies are marked "Wi-Fi?".</i>
 </p>
 
+## Latency
+
+About **60 ms from a real light changing to the first visible change on screen**, and about 70 ms to half
+brightness. That is the whole chain: the drone's camera, the radio link, the app and the display.
+
+Measured with version 0.4.0 on a MacBook Pro (M4 Pro, built-in screen) and a Mobula6 sending NTSC: an iPhone filmed
+a blinking light and the app's window together at 240 frames a second, averaged over 9 switches (the first change came
+after 53 to 67 ms). Each frame is 4.2 ms. Other computers and screens will differ.
+
 ## What you need
 
 - **Any RTL8812BU adapter**, with both aerials fitted. The app recognises the chip, so others than these work too
