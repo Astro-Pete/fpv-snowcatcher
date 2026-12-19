@@ -68,6 +68,8 @@ WinUSB driver, Linux, USB 3, every feature and troubleshooting.
 About **60 ms from a real light changing to the first visible change on screen**, and about 70 ms to half
 brightness. That is the whole chain: the drone's camera, the radio link, the app and the display.
 
+**The app is mainly for cinematic flying and spectating, not freestyle or racing**, where every millisecond counts.
+
 Measured with version 0.4.0 on a MacBook Pro (M4 Pro, built-in screen) and a Mobula6 sending NTSC: an iPhone filmed
 a blinking light and the app's window together at 240 frames a second, averaged over 9 switches (the first change came
 after 53 to 67 ms). Each frame is 4.2 ms. Other computers and screens will differ.
