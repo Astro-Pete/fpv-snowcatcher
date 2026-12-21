@@ -2,8 +2,9 @@
 File: FPV_Snowcatcher User Guide.md
 Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_user_guide_pdf.py builds it)
 Created: 2026-12-11 15:20 (UTC)
-Last modified: 2026-12-19 15:22 (UTC)
+Last modified: 2026-12-21 18:37 (UTC)
 Change log:
+  2026-12-21 18:37 - Section 1: what makes up the measured latency, and that it is specific to that setup
   2026-12-19 15:22 - Section 1: what the app is mainly for, and the measured latency
   2026-12-18 23:09 - Section 14.2: a powered USB 3 hub for an adapter that drops out
   2026-12-18 15:29 - Linux test results: an older Intel PC on a live Ubuntu USB, the Raspberry Pi 5, other ARM boards (5.6, 16.1)
@@ -49,7 +50,15 @@ Typical uses:
 - Flying outside with a laptop.
 - Letting friends watch while you fly with goggles, and recording the flight.
 
-**The app is mainly for cinematic flying and spectating, not freestyle or racing**, where every millisecond counts. Measured on a MacBook Pro (M4 Pro), it took about 60 ms from a real light changing to the first visible change on screen, including the drone's camera and the display. Other computers and screens will differ.
+**The app is mainly for cinematic flying and spectating, not freestyle or racing**, where every millisecond counts.
+
+**Latency, measured on one setup:** about 60 ms from a real light changing to the first visible change on screen, and about 70 ms to half brightness (version 0.4.0, a MacBook Pro M4 Pro and a Mobula6 sending NTSC; an iPhone filmed a blinking light and the app's window together at 240 frames a second, averaged over 9 switches). That is the whole chain, and most of it is not the app:
+
+- **The drone's camera** sends 60 pictures a second (NTSC), top to bottom, so a change can wait up to 17 ms just to be scanned, longer near the bottom of the picture. Some cameras also process the picture before sending it.
+- **The display:** the MacBook Pro's built-in screen, in a window (macOS combines it with the desktop first), waiting for each refresh, and with slow pixels: the light on screen took about 35 ms to change fully.
+- **The app's own share is small:** it receives the signal in 0.2 ms blocks, decodes in under 1 ms and hands each finished line to the graphics chip within about 0.25 ms, so likely a few milliseconds in all (estimated from the app's design and its log, not yet measured on its own).
+
+So these figures are specific to that setup, not a limit of the app. A faster screen and camera should give lower figures: full screen (F), `live --no-vsync` (section 13: lines appear without waiting for the refresh; the picture may tear), a fast 144 to 240 Hz monitor in game mode, and NTSC rather than PAL (60 pictures a second rather than 50).
 
 FPV_Snowcatcher is open source (GPL-2.0-only). It is a Rust port of several open-source projects, chiefly **fpvDROID**, which does the same on an Android phone; see section 15 for all of them and their links.
 
