@@ -65,26 +65,31 @@ WinUSB driver, Linux, USB 3, every feature and troubleshooting.
 
 ## Latency
 
-**Measured on one setup: about 60 ms from a real light changing to the first visible change on screen**, and about
-70 ms to half brightness. That is the whole chain, and most of it is not the app:
+**About 30 ms from a real light changing to the first visible change on screen**, measured on one setup with version
+0.4.1: 27 ms in full screen and 30 ms in a window. That is the whole chain: the drone's camera, the radio link, the
+app and a MacBook Pro's built-in screen.
 
-- **The drone's camera** sends 60 pictures a second (NTSC), top to bottom, so a change can wait up to 17 ms just to be
-  scanned, longer near the bottom of the picture. Some cameras also process the picture before sending it.
-- **The display:** this was a MacBook Pro's built-in screen, in a window (macOS combines it with the desktop first),
-  waiting for each refresh, and with slow pixels: the light on screen took about 35 ms to change fully.
-- **The app's own share is small:** it receives the signal in 0.2 ms blocks, decodes in under 1 ms and hands each
-  finished line to the graphics chip within about 0.25 ms, so likely a few milliseconds in all (estimated from the
-  app's design and its log, not yet measured on its own).
+| MacBook Pro (M4 Pro), Mobula6 sending NTSC | Average | Range | Light switches |
+|---|---|---|---|
+| Version 0.4.1, full screen | **27 ms** | 20 to 35 ms | 13 |
+| Version 0.4.1, window | **30 ms** | 23 to 38 ms | 13 |
+| Version 0.4.0, window | 59 ms | 53 to 67 ms | 9 |
 
-So **these figures are specific to that setup**, not a limit of the app. A faster screen and camera should give lower
-figures: full screen (F), `live --no-vsync` (lines appear without waiting for the refresh; the picture may tear), a
-fast 144 to 240 Hz monitor in game mode, and NTSC rather than PAL (60 pictures a second rather than 50).
-Even so, the app is **mainly for cinematic flying and spectating,
-not freestyle or racing**, where every millisecond counts.
+**Why it was 60 ms before:** the Mac app copied the picture and then waited for the display, so the picture was already
+old when it was shown. An earlier version of this page put the delay down to the camera and a slow screen; that was
+wrong. Version 0.4.1 copies the newest lines at the last moment and no longer waits for the display's refresh. If you
+see tearing on a Mac, `live --vsync` brings the wait back, with more delay.
 
-How it was measured: version 0.4.0 on a MacBook Pro (M4 Pro) with a Mobula6 sending NTSC. An iPhone filmed a blinking
-light and the app's window together at 240 frames a second (4.2 ms a frame), averaged over 9 switches; the first change
-came after 53 to 67 ms.
+- **Windows and Linux haven't been measured.** They draw in a different way, so the Mac fix doesn't change them.
+- **What still adds delay:** the drone's camera sends 60 pictures a second (NTSC), so a change can wait up to 17 ms just
+  to be scanned; PAL's 50 pictures a second make that up to 20 ms. A slow screen or a TV that isn't in game mode adds
+  more, and a fast 144 to 240 Hz monitor should add less.
+
+The app is **mainly for cinematic flying and spectating, not freestyle or racing**, where every millisecond counts.
+
+How it was measured: an iPhone filmed a blinking light and the app's picture of it together at 240 frames a second
+(4.2 ms a frame). The light blinks almost in step with the camera's pictures, so each average could be off by about
+8 ms.
 
 ## What you need
 

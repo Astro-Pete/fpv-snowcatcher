@@ -26,6 +26,15 @@ Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core
 2. Once, in a terminal in the `FPV_Snowcatcher` folder: `./setup-linux.sh`. It shows what it will change and asks first: it lets you use the adapters without root, keeps Linux's own RTL8812BU Wi-Fi drivers off them (other Wi-Fi cards are not affected) and adds a menu entry. `./setup-linux.sh --remove` undoes all of it.
 3. Plug the adapter into a **USB 3** port and start **FPV_Snowcatcher** from the applications menu, or `./fpv-snowcatcher`.
 
+### New in 0.4.1
+
+- **Much lower delay on a Mac:** about 30 ms from a real light changing to it showing on screen, where 0.4.0 took about 60 ms. That includes the drone's camera, the radio link and the screen (MacBook Pro M4 Pro and a Mobula6: 27 ms in full screen, 30 ms in a window).
+- The Mac app was copying the picture and then waiting for the display, so it was already old when shown. It now copies the newest lines at the last moment and doesn't wait for the display's refresh.
+- **If you see tearing on a Mac,** start it with `live --vsync`: no tearing, but more delay.
+- **Windows and Linux** work as before: they draw in a different way.
+- The log shows how many frames a second are drawn.
+- The user guide in every download has the new latency measurements, a powered USB 3 hub tip and the Linux test results.
+
 ### New in 0.4.0
 
 - **Linux:** ready-made downloads for 64-bit PCs and for the Raspberry Pi 5, with `setup-linux.sh` and its undo. Every feature works, including recording and screenshots.
@@ -80,4 +89,4 @@ Needs Windows 10 or 11 (64-bit) and a processor with AVX2 (any Ryzen, Intel Core
 - Scan of all 48 channels, Auto tune, and channel changes in about 0.15 s.
 - Recovery from USB pauses, stream faults and a lost signal.
 
-Both downloads contain Realtek's RTL8822B firmware (v30.20.0) from linux-firmware, redistributed unmodified under Realtek's licence (included); it is not covered by the GPL.
+All the downloads contain Realtek's RTL8822B firmware (v30.20.0) from linux-firmware, redistributed unmodified under Realtek's licence (included); it is not covered by the GPL.

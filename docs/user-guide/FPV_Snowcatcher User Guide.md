@@ -2,8 +2,9 @@
 File: FPV_Snowcatcher User Guide.md
 Description: User guide for FPV_Snowcatcher (source of the PDF; tools/generate_user_guide_pdf.py builds it)
 Created: 2026-12-11 15:20 (UTC)
-Last modified: 2026-12-21 18:37 (UTC)
+Last modified: 2026-12-25 12:53 (UTC)
 Change log:
+  2026-12-25 12:53 - Version 0.4.1: the new latency measurements (section 1), --vsync (13), what line age means (7.1), 16.1
   2026-12-21 18:37 - Section 1: what makes up the measured latency, and that it is specific to that setup
   2026-12-19 15:22 - Section 1: what the app is mainly for, and the measured latency
   2026-12-18 23:09 - Section 14.2: a powered USB 3 hub for an adapter that drops out
@@ -52,13 +53,18 @@ Typical uses:
 
 **The app is mainly for cinematic flying and spectating, not freestyle or racing**, where every millisecond counts.
 
-**Latency, measured on one setup:** about 60 ms from a real light changing to the first visible change on screen, and about 70 ms to half brightness (version 0.4.0, a MacBook Pro M4 Pro and a Mobula6 sending NTSC; an iPhone filmed a blinking light and the app's window together at 240 frames a second, averaged over 9 switches). That is the whole chain, and most of it is not the app:
+**Latency: about 30 ms** from a real light changing to the first visible change on screen, measured on one setup with version 0.4.1. That is the whole chain: the drone's camera, the radio link, the app and the computer's screen.
 
-- **The drone's camera** sends 60 pictures a second (NTSC), top to bottom, so a change can wait up to 17 ms just to be scanned, longer near the bottom of the picture. Some cameras also process the picture before sending it.
-- **The display:** the MacBook Pro's built-in screen, in a window (macOS combines it with the desktop first), waiting for each refresh, and with slow pixels: the light on screen took about 35 ms to change fully.
-- **The app's own share is small:** it receives the signal in 0.2 ms blocks, decodes in under 1 ms and hands each finished line to the graphics chip within about 0.25 ms, so likely a few milliseconds in all (estimated from the app's design and its log, not yet measured on its own).
+| MacBook Pro (M4 Pro), Mobula6 sending NTSC | Average | Range | Light switches |
+|---|---|---|---|
+| Version 0.4.1, full screen | 27 ms | 20 to 35 ms | 13 |
+| Version 0.4.1, window | 30 ms | 23 to 38 ms | 13 |
+| Version 0.4.0, window | 59 ms | 53 to 67 ms | 9 |
 
-So these figures are specific to that setup, not a limit of the app. A faster screen and camera should give lower figures: full screen (F), `live --no-vsync` (section 13: lines appear without waiting for the refresh; the picture may tear), a fast 144 to 240 Hz monitor in game mode, and NTSC rather than PAL (60 pictures a second rather than 50).
+- **Why 0.4.0 was slower:** the Mac app copied the picture and then waited for the display, so the picture was already old when it was shown. An earlier version of this guide put the delay down to the camera and a slow screen; that was wrong. Version 0.4.1 copies the newest lines at the last moment and no longer waits for the display's refresh. If you see tearing on a Mac, start the app with `live --vsync` (section 13), which adds some delay.
+- **Windows and Linux** haven't been measured. They draw in a different way, so the Mac fix doesn't change them.
+- **What still adds delay:** the drone's camera sends 60 pictures a second (NTSC), so a change can wait up to 17 ms just to be scanned (up to 20 ms with PAL). A slow screen or a TV that isn't in game mode adds more; a fast 144 to 240 Hz monitor should add less.
+- **How it was measured:** an iPhone filmed a blinking light and the app's picture of it together at 240 frames a second (4.2 ms a frame). The light blinks almost in step with the camera's pictures, so each average could be off by about 8 ms.
 
 FPV_Snowcatcher is open source (GPL-2.0-only). It is a Rust port of several open-source projects, chiefly **fpvDROID**, which does the same on an Android phone; see section 15 for all of them and their links.
 
@@ -392,7 +398,7 @@ The **status overlay** (top left) shows how the reception is going:
 | Line | Meaning |
 |---|---|
 | R8 5917 MHz, chip 5910 MHz (carrier +6.78 MHz), gain 30 dB, antennas both (50% / 50%) | The channel; where the adapter is tuned (just beside the channel, as the chip needs); where the drone's signal was found; the receiver's gain; how much each antenna is contributing (section 7.7) |
-| NTSC lock 96%, colour on, 60 fps, line age 0.2 ms | The video standard found; the share of picture lines locked (about 96% is a perfect signal); colour; pictures a second; how fresh the newest line is |
+| NTSC lock 96%, colour on, 60 fps, line age 0.2 ms | The video standard found; the share of picture lines locked (about 96% is a perfect signal); colour; pictures a second; how old the newest line is when it is handed to the graphics chip (not the whole delay: the camera and the screen add theirs, section 1) |
 | signal -7.4 dBFS, drops 0 (queue 0), restarts 0 | Signal strength (about -45 is nothing at all, above -40 is a usable picture); data dropped inside the app; stream restarts |
 | R record, P screenshot ... | The keys (section 7.3) |
 
@@ -654,7 +660,7 @@ The program has a few extra commands for checking and testing. Run them in Termi
 
 | Command | What it does |
 |---|---|
-| `live [CHANNEL]` | The live view (what double-clicking starts). Options: `--fullscreen`, `--gain-db N` (default 30), `--no-vsync` (lowest delay, the picture may tear) |
+| `live [CHANNEL]` | The live view (what double-clicking starts). Options: `--fullscreen`, `--gain-db N` (default 30), `--no-vsync` (Windows and Linux: don't wait for the display; lowest delay, the picture may tear; always so on a Mac), `--vsync` (Mac: wait for the display; no tearing, more delay) |
 | `probe` | Lists the USB Wi-Fi adapters plugged in, the USB link each is on and whether it can be used |
 | `channels` | Lists the bands and channels |
 | `scan` | Scans the band and lists the channels with a signal, with no window |
@@ -776,6 +782,7 @@ FPV_Snowcatcher is not affiliated with Realtek, TP-Link or any of the projects a
 
 ### 16.1 Version 0.4
 
+- **0.4.1, much lower delay on a Mac:** about 30 ms from light to screen where 0.4.0 took about 60 ms, in a window and in full screen (section 1). `live --vsync` waits for the display again, for anyone who sees tearing (section 13).
 - **Linux:** downloads for 64-bit PCs and for 64-bit ARM. Tested on an older Intel Core i7 PC running Ubuntu 26.04 from a live USB stick (everything worked) and on a Raspberry Pi 5 (every feature works; the picture is just about usable with one antenna). ARM boards with faster cores should work fine. `setup-linux.sh` sets Linux up once, and `--remove` undoes it (sections 5.4 to 5.7).
 - The window opens with graphics drivers that offer less than usual.
 

@@ -4,9 +4,9 @@
 //! Esc leave full screen / close a panel, H controls and overlay, Up / Down channel, Left / Right band, Q quit.
 //! Everything also has a button in the control bar.
 //!
-//! Each picture row goes to the GPU as soon as it is decoded (the rows below it still show the previous field), and
-//! the window is repainted at once with one frame queued at the display: what is on screen is at most about one
-//! display refresh behind the radio, not a whole field. When no new picture has come for a while, or the radio is
+//! Each frame shows the newest rows decoded (the rows below them still show the previous field), with one frame queued
+//! at the display. In the wgpu window (the Mac's) the rows are copied after the wait for the display, not before
+//! (`gpu_picture`), and on a Mac frames don't wait for the refresh at all (`run_eframe`). When no new picture has come for a while, or the radio is
 //! restarting, the picture is dimmed behind a large warning so that a stall never looks like a frozen scene.
 //!
 //! Recording: each finished picture is handed to the DVR's encoder thread (never waited for); see `fpv_dvr::video`.
@@ -28,6 +28,7 @@ use fpv_dvr::{Quality, Recorder};
 use fpv_radio::{DecodeOpts, Live, LiveConfig, RadioState, ScanResult};
 
 use crate::awake::KeepAwake;
+use crate::gpu_picture::{GpuPicture, Latest};
 use crate::meter::Meter;
 use crate::picture::Prepared;
 use crate::settings::{Antenna, Settings, ShotFormat};
@@ -47,6 +48,9 @@ const AUTO_START: Duration = Duration::from_secs(1);
 const AUTO_STOP: Duration = Duration::from_secs(5);
 /// Keep the display awake this long after the picture goes.
 const AWAKE_AFTER: Duration = Duration::from_secs(60);
+/// Frames not held to the display's refresh start at least this far apart. Shorter gains nothing measurable and costs
+/// processor time.
+const UNSYNCED_FRAME: Duration = Duration::from_millis(2);
 /// Pre-record buffer lengths offered.
 const PREROLL_CHOICES: [u32; 4] = [0, 5, 10, 30];
 
@@ -55,23 +59,6 @@ type Note = (String, Color32);
 
 /// The picture adjustments as the decoder's callbacks apply them.
 type SharedAdjust = Arc<Mutex<Arc<Prepared>>>;
-
-/// The picture as the decoder builds it, row by row, and which rows changed since the last upload.
-#[derive(Default)]
-struct Latest {
-    rgba: Vec<u8>,
-    width: usize,
-    height: usize,
-    /// Rows written since the last upload (y0 >= y1: none).
-    dirty: (usize, usize),
-    /// When the newest row came.
-    at: Option<Instant>,
-    /// Whole pictures finished (for the fps readout).
-    fields: u64,
-    /// A repaint was asked for since the window last took rows (so the decoder asks once a frame, not for every
-    /// batch of rows: thousands a second, each taking egui's lock).
-    asked: bool,
-}
 
 pub struct Options {
     /// None: the channel used last time.
@@ -121,11 +108,13 @@ struct App {
         std::sync::mpsc::Receiver<Note>,
     ),
     tex: Option<egui::TextureHandle>,
+    /// The wgpu window's picture, instead of `tex`.
+    gpu: Option<GpuPicture>,
+    /// When the last frame began (`UNSYNCED_FRAME`).
+    frame_at: Option<Instant>,
+    /// Frames drawn since the last log line.
+    frames: u32,
     shown_at: Option<Instant>,
-    /// Newest row finished -> handed to the GPU, averaged (ms).
-    age_ms: f32,
-    /// Rows uploaded per repaint, averaged.
-    rows_per_upload: f32,
     fps: f32,
     shown_fields: u64,
     fps_t: Instant,
@@ -232,6 +221,9 @@ fn run_eframe(viewport: egui::ViewportBuilder, init: Init) -> Result<()> {
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(new) = &mut wgpu.wgpu_setup {
         new.device_descriptor = std::sync::Arc::new(device_descriptor);
     }
+    // Held to the display's refresh, frames never tear; but macOS then shows them two to three refreshes late in a
+    // window, and in full screen too whenever it draws that through the desktop (its choice, and it varies): 28 ms
+    // against 4 to 12. So on a Mac they are not held (`vsync` false) unless asked for.
     wgpu.surface = eframe::egui_wgpu::SurfaceConfig {
         present_mode: if init.vsync {
             eframe::wgpu::PresentMode::AutoVsync
@@ -267,7 +259,11 @@ fn run_eframe(viewport: egui::ViewportBuilder, init: Init) -> Result<()> {
     eframe::run_native(
         "fpv-snowcatcher",
         native,
-        Box::new(move |cc| Ok(Box::new(make_app(cc.egui_ctx.clone(), init)))),
+        Box::new(move |cc| {
+            let mut app = make_app(cc.egui_ctx.clone(), init);
+            app.gpu = cc.wgpu_render_state.clone().map(GpuPicture::new);
+            Ok(Box::new(app))
+        }),
     )
     .map_err(|e| anyhow::anyhow!("window: {e}"))
 }
@@ -399,9 +395,10 @@ fn make_app(ctx: egui::Context, i: Init) -> App {
         picture_at: None,
         shots: std::sync::mpsc::channel(),
         tex: None,
+        gpu: None,
+        frame_at: None,
+        frames: 0,
         shown_at: None,
-        age_ms: 0.0,
-        rows_per_upload: 0.0,
         fps: 0.0,
         shown_fields: 0,
         fps_t: Instant::now(),
@@ -703,6 +700,16 @@ impl App {
         let mut l = self.latest.lock().unwrap();
         l.asked = false;
         let fields = l.fields;
+        if let Some(gpu) = &mut self.gpu {
+            // the rows themselves are copied as the frame is drawn (`frame_ui`)
+            self.shown_at = l.at;
+            drop(l);
+            if !self.no_video {
+                gpu.prepare(&self.latest, self.settings.smooth_scaling);
+            }
+            self.count_fields(fields);
+            return;
+        }
         let (y0, y1) = l.dirty;
         if y0 >= y1 || l.width == 0 {
             drop(l);
@@ -726,13 +733,9 @@ impl App {
                 [0, y0],
             )
         };
-        l.dirty = (0, 0);
-        let age = l.at.map_or(0.0, |t| t.elapsed().as_secs_f32() * 1000.0);
+        l.taken();
         self.shown_at = l.at;
         drop(l);
-        let avg = |a: f32, x: f32| if a == 0.0 { x } else { 0.95 * a + 0.05 * x };
-        self.age_ms = avg(self.age_ms, age);
-        self.rows_per_upload = avg(self.rows_per_upload, (y1 - y0) as f32);
         if self.no_video {
             return;
         }
@@ -747,6 +750,13 @@ impl App {
             None => self.tex = Some(ctx.load_texture("video", img, opts)),
         }
         self.count_fields(fields);
+    }
+
+    /// How old the newest row is when it is copied for the GPU (ms), and the rows copied per frame, averaged. Not the
+    /// time to the screen: the display adds its own.
+    fn line_age(&self) -> (f32, f32) {
+        let l = self.latest.lock().unwrap();
+        (l.age_ms, l.rows_per_upload)
     }
 
     fn count_fields(&mut self, fields: u64) {
@@ -1194,6 +1204,7 @@ impl App {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.pace();
         self.frame_logic(ctx);
     }
 
@@ -1218,6 +1229,18 @@ impl fpv_d3d::FrameApp for App {
 }
 
 impl App {
+    /// The wgpu window, not held to the display's refresh: no more frames than are any use.
+    fn pace(&mut self) {
+        if self.gpu.is_some()
+            && !self.vsync
+            && let Some(t) = self.frame_at
+        {
+            // (the picture is copied after this, so waiting here doesn't age it)
+            std::thread::sleep(UNSYNCED_FRAME.saturating_sub(t.elapsed()));
+        }
+        self.frame_at = Some(Instant::now());
+    }
+
     fn frame_logic(&mut self, ctx: &egui::Context) {
         // the single-key controls, but not while an adapter ID is being typed
         let typing = self.adapters.typing();
@@ -1359,18 +1382,24 @@ impl App {
             self.take_scan(&r);
         }
 
+        self.frames += 1;
         if self.log_t.elapsed() >= Duration::from_secs(10) {
+            let drawn = self.frames as f32 / self.log_t.elapsed().as_secs_f32();
+            self.frames = 0;
             self.log_t = Instant::now();
             let st = self.live.status();
+            let (age_ms, rows) = self.line_age();
             log::info!(
-                "live: {:?} {} lock {:.2} colour {} | {:.0} fps, line age {:.2} ms, {:.0} rows/repaint | {:.1} dBFS, carrier {:+.2} MHz | banks {} drops {} queue {} filled {} restarts {} | DSP load {:.0}% | chip thermal {} (start {}), signal recoveries {} | {}",
+                "live: {:?} {} lock {:.2} colour {} | {:.0} fps, line age {:.2} ms, {:.0} rows/repaint, {:.0} repaints/s{} | {:.1} dBFS, carrier {:+.2} MHz | banks {} drops {} queue {} filled {} restarts {} | DSP load {:.0}% | chip thermal {} (start {}), signal recoveries {} | {}",
                 st.state,
                 st.std_name,
                 st.decoder.lock_recent,
                 st.decoder.colour,
                 self.fps,
-                self.age_ms,
-                self.rows_per_upload,
+                age_ms,
+                rows,
+                drawn,
+                if self.fullscreen { " full screen" } else { "" },
                 st.power_dbfs,
                 st.offset_hz / 1e6,
                 st.banks,
@@ -1437,7 +1466,14 @@ impl App {
             p.rect_filled(full, 0.0, Color32::BLACK);
 
             // the picture, 4:3 and as large as fits
-            if let Some(t) = &self.tex {
+            let tex = match &self.gpu {
+                Some(g) => {
+                    p.extend(g.copy_rows(&self.latest, full));
+                    g.id()
+                }
+                None => self.tex.as_ref().map(egui::TextureHandle::id),
+            };
+            if let Some(tex) = tex {
                 let (w, h) = (full.width(), full.height());
                 let size = if w / h > 4.0 / 3.0 {
                     Vec2::new(h * 4.0 / 3.0, h)
@@ -1451,7 +1487,7 @@ impl App {
                     Color32::from_gray(70)
                 };
                 p.image(
-                    t.id(),
+                    tex,
                     r,
                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                     tint,
@@ -1574,7 +1610,7 @@ impl App {
                     lock,
                     if d.colour { "on" } else { "off" },
                     self.fps,
-                    self.age_ms,
+                    self.line_age().0,
                     st.power_dbfs,
                     st.stream_drops,
                     st.queue_drops,

@@ -257,7 +257,7 @@ rules. A laptop screen is a single point of failure, so test the app's fault beh
 
 ## 5. Status and to-do list
 
-Released: v0.1.0, v0.1.1, v0.2.0 (2026-12-11), v0.3.0 and v0.3.1 (2026-12-12), v0.4.0 (2026-12-18, Linux), with ready-made Windows, macOS and Linux downloads built by GitHub
+Released: v0.1.0, v0.1.1, v0.2.0 (2026-12-11), v0.3.0 and v0.3.1 (2026-12-12), v0.4.0 (2026-12-18, Linux), v0.4.1 (2026-12-25, Mac latency), with ready-made Windows, macOS and Linux downloads built by GitHub
 Actions from a `v*` tag. Tested on an M-series Mac, a Ryzen 7 mini PC (Windows 11) and an older Intel i7 with a
 GTX 1060 (Windows 10).
 
@@ -272,6 +272,13 @@ and a Raspberry Pi 5 8 GB (Raspberry Pi OS Bookworm). setup-linux.sh: udev rule 
 88x2bu blacklisted, menu entry; --remove, --check, --id; tested in CI. OpenGL (glow) is the Linux default: Vulkan
 froze every few seconds on nouveau (FIFO present) and drew broken menus on the Pi's V3DV. Pi 5: bench 1.28x with one
 antenna (demod 77%, decoder 57% + 78%); live DSP load 107-163% with both: only just usable with one antenna.
+
+New in v0.4.1: Mac latency. egui copied its textures before waiting for the display's next free frame, so rows were
+32-37 ms old when shown; line age (taken before the wait) read 0.25 ms and hid it. Rows are now copied in a wgpu paint
+callback, after the wait (`gpu_picture`), and frames are not held to the refresh on a Mac: held, macOS shows them 28 ms
+late whenever it composites the window, in full screen too (its choice). Filmed at 240 fps, light to first change:
+59 -> 30 ms (window), 27 ms (full screen). Windows (waits first) and Linux (OpenGL) not measured. A ~2 s spell at
+28 ms about 15 s after starting full screen was seen in tests, cause unknown.
 
 To do in a later update (none are needed now):
 

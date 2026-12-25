@@ -12,6 +12,7 @@ use rtl8822b::adapters::LinkSpeed;
 
 mod adapters;
 mod awake;
+mod gpu_picture;
 mod live;
 mod meter;
 mod picture;
@@ -117,9 +118,12 @@ enum Command {
         /// Start in full screen.
         #[arg(long)]
         fullscreen: bool,
-        /// Don't wait for the display's refresh (lowest delay; the picture may tear).
+        /// Don't wait for the display's refresh (lowest delay; the picture may tear). Always so on a Mac.
         #[arg(long)]
         no_vsync: bool,
+        /// Mac: wait for the display's refresh (no tearing, but up to about 25 ms more delay).
+        #[arg(long, conflicts_with = "no_vsync")]
+        vsync: bool,
         /// Quit after this many seconds of streaming and log the data blocks lost (a test of the window).
         #[arg(long)]
         seconds: Option<u64>,
@@ -219,6 +223,7 @@ fn run() -> Result<()> {
         gain_db: None,
         fullscreen: false,
         no_vsync: false,
+        vsync: false,
         seconds: None,
         no_video: false,
     });
@@ -274,6 +279,7 @@ fn run() -> Result<()> {
             gain_db,
             fullscreen,
             no_vsync,
+            vsync,
             seconds,
             no_video,
         } => {
@@ -287,7 +293,11 @@ fn run() -> Result<()> {
                 channel: c,
                 gain_db,
                 fullscreen,
-                vsync: !no_vsync,
+                vsync: if cfg!(target_os = "macos") {
+                    vsync
+                } else {
+                    !no_vsync
+                },
                 seconds,
                 no_video,
             })
